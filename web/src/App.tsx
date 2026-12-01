@@ -1,103 +1,127 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { analyze, weakKeys } from './analysis/analyze';
 import { CameraPanel } from './components/CameraPanel';
+import { ConfigBar } from './components/ConfigBar';
 import { Results } from './components/Results';
 import { TypingTest } from './components/TypingTest';
-import { applyKey, newTest, type TestState } from './typing/test';
-import { generateDrill, generateWords } from './typing/words';
+import { buildTest, DEFAULT_CONFIG, describe, moreWords, type TestConfig } from './typing/config';
+import { appendWords, applyKey, finishTimed, newTest, type TestState } from './typing/test';
 import { useHandTracking, type TrackingOptions } from './vision/useHandTracking';
 
-const LENGTHS = [10, 25, 50] as const;
 const OPTIONS_KEY = 'atl.trackingOptions';
+const CONFIG_KEY = 'atl.testConfig';
 
-function loadOptions(): TrackingOptions {
-  const fallback: TrackingOptions = { deviceId: null, mirror: true, swapHands: false, showOverlay: true };
+function load<T extends object>(key: string, fallback: T): T {
   try {
-    return { ...fallback, ...JSON.parse(localStorage.getItem(OPTIONS_KEY) ?? '{}') };
+    return { ...fallback, ...JSON.parse(localStorage.getItem(key) ?? '{}') };
   } catch {
     return fallback;
   }
 }
+function save(key: string, value: unknown) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    /* storage unavailable - settings just won't persist */
+  }
+}
+
+/** Settings that change the generated text (caret style does not). */
+const textKey = (c: TestConfig) => [c.mode, c.time, c.words, c.punctuation, c.numbers, c.customText].join('|');
 
 export default function App() {
-  const [options, setOptions] = useState<TrackingOptions>(loadOptions);
+  const [options, setOptions] = useState<TrackingOptions>(() =>
+    load(OPTIONS_KEY, { deviceId: null, mirror: true, swapHands: false, showOverlay: true }),
+  );
   const tracking = useHandTracking(options);
-  const [length, setLength] = useState<number>(25);
-  const [drillKeys, setDrillKeys] = useState<string[] | null>(null);
-  const [test, setTest] = useState<TestState>(() => newTest(generateWords(25)));
+  const [config, setConfig] = useState<TestConfig>(() => load(CONFIG_KEY, DEFAULT_CONFIG));
+  const [drill, setDrill] = useState<string[] | null>(null);
+  const [test, setTest] = useState<TestState>(() => buildTest(load(CONFIG_KEY, DEFAULT_CONFIG), null));
+  const [mouseActive, setMouseActive] = useState(true);
   const testRef = useRef(test);
   testRef.current = test;
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(OPTIONS_KEY, JSON.stringify(options));
-    } catch {
-      /* storage unavailable - options just won't persist */
-    }
-  }, [options]);
+  useEffect(() => save(OPTIONS_KEY, options), [options]);
+  useEffect(() => save(CONFIG_KEY, config), [config]);
 
   const finished = test.finishedAt !== null;
+  const started = test.startedAt !== null;
   const analysis = useMemo(() => (finished ? analyze(test) : null), [finished, test]);
   const weak = useMemo(() => (analysis ? weakKeys(analysis) : []), [analysis]);
 
-  const startNew = useCallback(
-    (len = length, drill: string[] | null = null) => {
-      setDrillKeys(drill);
-      setTest(newTest(drill ? generateDrill(drill, len) : generateWords(len)));
-    },
-    [length],
-  );
+  const startNew = useCallback((c: TestConfig, d: string[] | null) => {
+    setDrill(d);
+    setTest(buildTest(c, d));
+  }, []);
+  const repeat = useCallback(() => setTest((t) => newTest(t.words, t.timeLimitS)), []);
+
+  const changeConfig = (c: TestConfig) => {
+    const regenerate = textKey(c) !== textKey(config);
+    setConfig(c);
+    if (regenerate) startNew(c, drill);
+  };
+
+  // Timed tests: finish at the limit, and keep enough words ahead of the caret.
+  useEffect(() => {
+    if (test.timeLimitS === null || !started || finished) return;
+    const id = setInterval(() => {
+      const t = testRef.current;
+      if (t.startedAt !== null && performance.now() - t.startedAt >= t.timeLimitS! * 1000) setTest(finishTimed);
+    }, 50);
+    return () => clearInterval(id);
+  }, [test.timeLimitS, started, finished]);
+  useEffect(() => {
+    if (test.timeLimitS !== null && test.words.length - test.input.length < 40) {
+      setTest((t) => appendWords(t, moreWords(config, drill, 50)));
+    }
+  }, [test.input.length, test.words.length, test.timeLimitS, config, drill]);
+
+  // Focus mode: hide the chrome while typing; moving the mouse brings it back.
+  useEffect(() => {
+    const onMove = () => setMouseActive(true);
+    window.addEventListener('mousemove', onMove);
+    return () => window.removeEventListener('mousemove', onMove);
+  }, []);
+  const focus = started && !finished && !mouseActive;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
-      if (target.tagName === 'SELECT' || target.tagName === 'INPUT') return;
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (['SELECT', 'INPUT', 'TEXTAREA'].includes(target.tagName)) return;
       if (e.key === 'Tab') {
         e.preventDefault();
-        setTest((t) => newTest(t.target));
+        startNew(config, drill);
         return;
       }
       if (e.key === 'Escape') {
         e.preventDefault();
-        startNew(length, drillKeys);
+        repeat();
         return;
       }
       if (testRef.current.finishedAt !== null) return;
-      if (e.key === 'Backspace' || e.key.length === 1) {
-        e.preventDefault();
-        if (target.tagName === 'BUTTON') target.blur();
-        const t = performance.now();
-        const form = tracking.snapshotRef.current;
-        setTest((s) => applyKey(s, e.key, t, form));
-      }
+      if (e.metaKey || e.altKey) return;
+      let key: string | null = null;
+      if (e.key === 'Backspace') key = e.ctrlKey ? 'DeleteWord' : 'Backspace';
+      else if (!e.ctrlKey && e.key.length === 1) key = e.key;
+      if (key === null) return;
+      e.preventDefault();
+      if (target.tagName === 'BUTTON') target.blur();
+      setMouseActive(false);
+      const t = performance.now();
+      const form = tracking.snapshotRef.current;
+      setTest((s) => applyKey(s, key, t, form));
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [startNew, length, drillKeys, tracking.snapshotRef]);
+  }, [startNew, repeat, config, drill, tracking.snapshotRef]);
 
   return (
-    <div className={`app ${analysis ? '' : 'split'}`}>
+    <div className={`app ${analysis ? '' : 'split'} ${focus ? 'focus' : ''}`}>
       <header className="topbar">
-        <h1>
+        <h1 className="focus-hide">
           AI Typing Learner <span className="tag">local · camera never leaves your device</span>
         </h1>
-        <nav className="modes" aria-label="Test length">
-          {LENGTHS.map((n) => (
-            <button
-              key={n}
-              className={!drillKeys && length === n ? 'active' : ''}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                setLength(n);
-                startNew(n);
-              }}
-            >
-              {n} words
-            </button>
-          ))}
-          {drillKeys && <span className="chip">Drill: {drillKeys.join(' ')}</span>}
-        </nav>
+        <ConfigBar config={config} drill={drill} onChange={changeConfig} onClearDrill={() => startNew(config, null)} />
       </header>
 
       <main className="layout">
@@ -105,13 +129,14 @@ export default function App() {
           {analysis ? (
             <Results
               a={analysis}
+              label={describe(config, drill)}
               weak={weak}
-              onNext={() => startNew(length)}
-              onRetry={() => setTest(newTest(test.target))}
-              onDrill={() => startNew(length, weak)}
+              onNext={() => startNew(config, drill)}
+              onRetry={repeat}
+              onDrill={() => startNew(config, weak)}
             />
           ) : (
-            <TypingTest state={test} readings={tracking.readings} />
+            <TypingTest state={test} readings={tracking.readings} caretStyle={config.caret} />
           )}
         </div>
         <CameraPanel tracking={tracking} options={options} onOptions={setOptions} />

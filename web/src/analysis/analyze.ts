@@ -1,13 +1,18 @@
 // Post-test analysis: per-key speed and misses, slow transitions, per-word
-// letter timing, and how form (wrist bent) lines up with errors and speed.
+// letter timing, a per-second timeline, and how form (wrist bent) lines up
+// with errors and speed.
 //
-// Timing model: the "time to press a key" is the gap between the previous
+// Timing model: the "time to press" a key is the gap between the previous
 // keystroke and this one. In "good", the time for `d` is the gap between the
 // second `o` and `d`. Only clean transitions count toward speed: both strokes
-// correct, no backspace in between, and gap <= PAUSE_MS. Corrections and
-// pauses would otherwise swamp the numbers.
+// correct, no backspace in between, and gap <= PAUSE_MS.
+//
+// Every non-backspace keystroke has an "expected key":
+// - a letter typed into a word position -> that position's letter
+// - an extra letter past the end of a word -> space (you should have moved on)
+// - space pressed with letters still left -> the first skipped letter
 
-import type { Keystroke, TestState } from '../typing/test';
+import { charCounts, currentWord, type CharCounts, type Keystroke, type TestState } from '../typing/test';
 
 export const PAUSE_MS = 2000;
 export const MIN_SAMPLES = 2;
@@ -56,12 +61,22 @@ export interface FormAnalysis {
   neutral: FormSplit;
 }
 
+export interface TimelinePoint {
+  s: number; // seconds since start (end of the bucket)
+  wpm: number; // running net WPM up to this second
+  raw: number; // raw WPM within this second
+  errors: number;
+  bent: number | null; // fraction of tracked keystrokes in this second with a bent wrist
+}
+
 export interface Analysis {
   durationS: number;
   wpm: number;
   rawWpm: number;
   accuracy: number;
-  charStrokes: number;
+  consistency: number | null;
+  chars: CharCounts;
+  strokes: number;
   errors: number;
   overallMedianMs: number | null;
   keys: Record<string, KeyStat>;
@@ -69,6 +84,7 @@ export interface Analysis {
   mostMissed: KeyStat[];
   slowestBigrams: BigramStat[];
   slowestWords: WordStat[];
+  timeline: TimelinePoint[];
   form: FormAnalysis | null;
 }
 
@@ -84,40 +100,45 @@ export const keyLabel = (k: string) => (k === ' ' ? 'space' : k);
 const anyBent = (k: Keystroke) => !!(k.form?.Left?.bent || k.form?.Right?.bent);
 const hasForm = (k: Keystroke) => !!(k.form && (k.form.Left || k.form.Right));
 
+export function expectedKey(s: Keystroke, words: string[]): string {
+  if (s.kind === 'space') return s.correct ? ' ' : (words[s.word][s.pos] ?? ' ').toLowerCase();
+  return s.expected === '' ? ' ' : s.expected.toLowerCase();
+}
+
 export function analyze(state: TestState): Analysis {
-  const strokes = state.keystrokes;
-  const chars = strokes.filter((k) => k.kind === 'char');
+  const all = state.keystrokes;
+  const strokes = all.filter((k) => k.kind !== 'backspace');
   const keys: Record<string, KeyStat> = {};
   const bigrams: Record<string, { from: string; to: string; lat: number[] }> = {};
-  const cleanLatencyAt: Record<number, number> = {};
-  const errorAt = new Set<number>();
+  const cleanLatencyAt = new Map<string, number>();
+  const errorAt = new Set<string>();
   const cleanLatencies: number[] = [];
   const latencyOf = new Map<Keystroke, number>();
 
   const stat = (key: string) =>
     (keys[key] ??= { key, attempts: 0, errors: 0, errorRate: 0, latencies: [], medianMs: null, confusions: {} });
 
-  strokes.forEach((s, i) => {
-    if (s.kind !== 'char' || s.expected === undefined) return;
-    const k = stat(s.expected.toLowerCase());
+  all.forEach((s, i) => {
+    if (s.kind === 'backspace') return;
+    const key = expectedKey(s, state.words);
+    const k = stat(key);
     k.attempts++;
     if (!s.correct) {
       k.errors++;
       k.confusions[s.typed] = (k.confusions[s.typed] ?? 0) + 1;
-      errorAt.add(s.index);
+      if (s.kind === 'space' || s.expected !== '') errorAt.add(`${s.word}:${s.pos}`);
       return;
     }
-    const prev = strokes[i - 1];
-    if (!prev || prev.kind !== 'char' || !prev.correct) return;
+    const prev = all[i - 1];
+    if (!prev || prev.kind === 'backspace' || !prev.correct) return;
     const gap = s.t - prev.t;
     if (gap > PAUSE_MS) return;
     k.latencies.push(gap);
     cleanLatencies.push(gap);
-    cleanLatencyAt[s.index] = gap;
     latencyOf.set(s, gap);
-    const from = prev.expected.toLowerCase();
-    const to = s.expected.toLowerCase();
-    (bigrams[from + to] ??= { from, to, lat: [] }).lat.push(gap);
+    if (s.kind === 'char') cleanLatencyAt.set(`${s.word}:${s.pos}`, gap);
+    const from = expectedKey(prev, state.words);
+    (bigrams[from + key] ??= { from, to: key, lat: [] }).lat.push(gap);
   });
 
   for (const k of Object.values(keys)) {
@@ -143,28 +164,26 @@ export function analyze(state: TestState): Analysis {
 
   // Per-word letter timing ("g 180ms, o 120ms, o 95ms, d 410ms").
   const words: WordStat[] = [];
-  let start = 0;
-  for (const word of state.target.split(' ')) {
+  for (let w = 0; w <= currentWord(state); w++) {
+    const word = state.words[w];
     const letters = [...word].map((char, j) => ({
       char,
-      ms: cleanLatencyAt[start + j] ?? null,
-      error: errorAt.has(start + j),
+      ms: cleanLatencyAt.get(`${w}:${j}`) ?? null,
+      error: errorAt.has(`${w}:${j}`),
     }));
     const timed = letters.filter((l) => l.ms !== null);
-    if (timed.length >= 2) {
-      let slowestIndex = 0;
-      letters.forEach((l, j) => {
-        if ((l.ms ?? -1) > (letters[slowestIndex].ms ?? -1)) slowestIndex = j;
-      });
-      words.push({ word, letters, avgMs: timed.reduce((s, l) => s + l.ms!, 0) / timed.length, slowestIndex });
-    }
-    start += word.length + 1;
+    if (timed.length < 2) continue;
+    let slowestIndex = 0;
+    letters.forEach((l, j) => {
+      if ((l.ms ?? -1) > (letters[slowestIndex].ms ?? -1)) slowestIndex = j;
+    });
+    words.push({ word, letters, avgMs: timed.reduce((sum, l) => sum + l.ms!, 0) / timed.length, slowestIndex });
   }
   const slowestWords = words.sort((a, b) => b.avgMs - a.avgMs).slice(0, 5);
 
   // Form vs typing.
   let form: FormAnalysis | null = null;
-  const tracked = chars.filter(hasForm);
+  const tracked = strokes.filter(hasForm);
   if (tracked.length > 0) {
     const split = (xs: Keystroke[]): FormSplit => ({
       strokes: xs.length,
@@ -178,8 +197,7 @@ export function analyze(state: TestState): Analysis {
     form = {
       strokesTracked: tracked.length,
       pctBent: { Left: pct('Left'), Right: pct('Right') },
-      pctHighLift:
-        (100 * tracked.filter((k) => k.form!.Left?.highLift || k.form!.Right?.highLift).length) / tracked.length,
+      pctHighLift: (100 * tracked.filter((k) => k.form!.Left?.highLift || k.form!.Right?.highLift).length) / tracked.length,
       bent: split(tracked.filter(anyBent)),
       neutral: split(tracked.filter((k) => !anyBent(k))),
     };
@@ -187,17 +205,52 @@ export function analyze(state: TestState): Analysis {
 
   const durationS =
     state.startedAt !== null && state.finishedAt !== null ? (state.finishedAt - state.startedAt) / 1000 : 0;
+
+  // Per-second timeline.
+  const timeline: TimelinePoint[] = [];
+  if (state.startedAt !== null && durationS > 0) {
+    const buckets = Math.max(1, Math.ceil(durationS - 1e-9));
+    let cumCorrect = 0;
+    let idx = 0;
+    for (let b = 1; b <= buckets; b++) {
+      const endS = Math.min(b, durationS);
+      const endT = state.startedAt + endS * 1000;
+      const inBucket: Keystroke[] = [];
+      while (idx < strokes.length && strokes[idx].t <= endT + 1e-6) inBucket.push(strokes[idx++]);
+      cumCorrect += inBucket.filter((k) => k.correct).length;
+      const span = endS - (b - 1);
+      const formed = inBucket.filter(hasForm);
+      timeline.push({
+        s: endS,
+        wpm: cumCorrect / 5 / (endS / 60),
+        raw: span > 0 ? inBucket.length / 5 / (span / 60) : 0,
+        errors: inBucket.filter((k) => !k.correct).length,
+        bent: formed.length ? formed.filter(anyBent).length / formed.length : null,
+      });
+    }
+  }
+  // Consistency: how steady raw speed was second to second (100 = perfectly even).
+  const raws = timeline.filter((p) => p.s >= 1).map((p) => p.raw);
+  let consistency: number | null = null;
+  if (raws.length >= 3) {
+    const mean = raws.reduce((a, b) => a + b, 0) / raws.length;
+    const sd = Math.sqrt(raws.reduce((a, b) => a + (b - mean) ** 2, 0) / raws.length);
+    consistency = mean > 0 ? Math.max(0, Math.min(100, 100 * (1 - sd / mean))) : 0;
+  }
+
+  const chars = charCounts(state);
   const minutes = durationS / 60;
-  let correctChars = 0;
-  for (let i = 0; i < state.typed.length; i++) if (state.typed[i] === state.target[i]) correctChars++;
-  const errors = chars.filter((k) => !k.correct).length;
+  const errors = strokes.filter((k) => !k.correct).length;
+  const typedChars = state.input.reduce((n, w) => n + w.length, 0) + chars.spaces;
 
   return {
     durationS,
-    wpm: minutes > 0 ? correctChars / 5 / minutes : 0,
-    rawWpm: minutes > 0 ? state.typed.length / 5 / minutes : 0,
-    accuracy: chars.length ? (100 * (chars.length - errors)) / chars.length : 0,
-    charStrokes: chars.length,
+    wpm: minutes > 0 ? (chars.correct + chars.correctSpaces) / 5 / minutes : 0,
+    rawWpm: minutes > 0 ? typedChars / 5 / minutes : 0,
+    accuracy: strokes.length ? (100 * (strokes.length - errors)) / strokes.length : 0,
+    consistency,
+    chars,
+    strokes: strokes.length,
     errors,
     overallMedianMs: median(cleanLatencies),
     keys,
@@ -205,15 +258,16 @@ export function analyze(state: TestState): Analysis {
     mostMissed,
     slowestBigrams,
     slowestWords,
+    timeline,
     form,
   };
 }
 
-/** Keys worth drilling: slowest relative to your median, plus most missed. */
+/** Keys worth drilling: most missed first, then slowest. Letters only. */
 export function weakKeys(a: Analysis, n = 5): string[] {
   const out: string[] = [];
   for (const k of [...a.mostMissed.slice(0, 3), ...a.slowestKeys]) {
-    if (k.key !== ' ' && !out.includes(k.key)) out.push(k.key);
+    if (/^[a-z]$/.test(k.key) && !out.includes(k.key)) out.push(k.key);
     if (out.length >= n) break;
   }
   return out;

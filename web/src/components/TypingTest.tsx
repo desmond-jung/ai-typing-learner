@@ -1,57 +1,67 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { liveStats, type TestState } from '../typing/test';
+import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { CaretStyle } from '../typing/config';
+import { currentWord, liveStats, type TestState } from '../typing/test';
 import type { HandReading } from '../vision/formTracker';
 
 interface Props {
   state: TestState;
   readings: HandReading[];
+  caretStyle: CaretStyle;
 }
 
 const VISIBLE_LINES = 3;
 
-export function TypingTest({ state, readings }: Props) {
+type WordStatus = 'pending' | 'current' | 'done';
+
+/** One word. Memoised so a keystroke only re-renders the word being typed. */
+const Word = memo(function Word({ word, typed, index, status }: { word: string; typed: string; index: number; status: WordStatus }) {
+  const len = Math.max(word.length, typed.length);
+  const letters = [];
+  for (let j = 0; j < len; j++) {
+    let cls = 'ch';
+    let char = word[j];
+    if (j >= word.length) {
+      cls = 'ch extra';
+      char = typed[j];
+    } else if (j < typed.length) {
+      cls = typed[j] === word[j] ? 'ch correct' : 'ch incorrect';
+    } else if (status === 'done') {
+      cls = 'ch missed';
+    }
+    letters.push(
+      <span key={j} data-w={index} data-c={j} className={cls}>
+        {char}
+      </span>,
+    );
+  }
+  return <span className={`word ${status === 'done' && typed !== word ? 'error' : ''}`}>{letters}</span>;
+});
+
+export function TypingTest({ state, readings, caretStyle }: Props) {
   const [now, setNow] = useState(performance.now());
   useEffect(() => {
-    if (state.startedAt === null) return;
-    const id = setInterval(() => setNow(performance.now()), 250);
+    if (state.startedAt === null || state.finishedAt !== null) return;
+    const id = setInterval(() => setNow(performance.now()), 100);
     return () => clearInterval(id);
-  }, [state.startedAt]);
+  }, [state.startedAt, state.finishedAt]);
 
   const stats = liveStats(state, now);
+  const cur = currentWord(state);
   const alerts = readings.flatMap((r) => [
     ...(r.wristBent ? [`${r.side} wrist bent`] : []),
     ...(r.highLift ? [`${r.side} fingers lifting`] : []),
   ]);
 
-  // Group characters by word so line breaks only happen between words.
-  const words = useMemo(() => {
-    const out: { start: number; text: string }[] = [];
-    let start = 0;
-    for (const w of state.target.split(' ')) {
-      out.push({ start, text: w });
-      start += w.length + 1;
-    }
-    return out;
-  }, [state.target]);
-
-  const caret = state.typed.length;
-  const charClass = (i: number) => {
-    if (i >= state.typed.length) return 'ch';
-    return state.typed[i] === state.target[i] ? 'ch correct' : 'ch incorrect';
-  };
-
   // ---- Smooth caret + line scrolling --------------------------------------
   // The caret is moved with a critically damped spring on requestAnimationFrame,
-  // writing the transform directly (no React re-render). Unlike restarting a CSS
-  // transition per keystroke, the spring keeps its velocity when a new key
-  // arrives mid-glide, so fast typing flows instead of stuttering.
+  // writing the transform directly (no React re-render). The spring keeps its
+  // velocity when a new key arrives mid-glide, so fast typing flows.
   const innerRef = useRef<HTMLDivElement>(null);
   const caretRef = useRef<HTMLDivElement>(null);
   const spring = useRef({ x: 0, y: 0, vx: 0, vy: 0, tx: 0, ty: 0, raf: 0, last: 0, placed: false });
   const idleTimer = useRef<number>(0);
   const [layoutTick, setLayoutTick] = useState(0);
 
-  // Re-measure when the window resizes or web fonts finish loading.
   useEffect(() => {
     const bump = () => setLayoutTick((t) => t + 1);
     window.addEventListener('resize', bump);
@@ -63,24 +73,43 @@ export function TypingTest({ state, readings }: Props) {
     };
   }, []);
 
-  // New text: snap the caret instead of gliding across the old layout.
+  // New test (fresh state object with no keystrokes): snap the caret instead
+  // of gliding across from the old layout.
+  const isFresh = state.keystrokes.length === 0;
   useLayoutEffect(() => {
-    spring.current.placed = false;
-  }, [state.target]);
+    if (isFresh) spring.current.placed = false;
+  }, [isFresh, state.words]);
 
+  const pos = state.input[cur].length;
   useLayoutEffect(() => {
     const inner = innerRef.current;
     const caretEl = caretRef.current;
     if (!inner || !caretEl) return;
     const lineH = parseFloat(getComputedStyle(inner).lineHeight);
-    const atEnd = caret >= state.target.length;
-    const el = inner.querySelector<HTMLElement>(`[data-i="${atEnd ? state.target.length - 1 : caret}"]`);
+    let el = inner.querySelector<HTMLElement>(`[data-w="${cur}"][data-c="${pos}"]`);
+    let atEnd = false;
+    if (!el) {
+      el = inner.querySelector<HTMLElement>(`[data-w="${cur}"][data-c="${pos - 1}"]`);
+      atEnd = true;
+    }
     if (!el) return;
     const h = el.offsetHeight;
+    const w = el.offsetWidth;
     const s = spring.current;
-    s.tx = el.offsetLeft + (atEnd ? el.offsetWidth : 0);
-    s.ty = el.offsetTop + h * 0.12;
-    caretEl.style.height = `${h * 0.76}px`;
+    s.tx = el.offsetLeft + (atEnd ? w : 0);
+    if (caretStyle === 'line') {
+      s.ty = el.offsetTop + h * 0.12;
+      caretEl.style.width = '';
+      caretEl.style.height = `${h * 0.76}px`;
+    } else if (caretStyle === 'block') {
+      s.ty = el.offsetTop + h * 0.08;
+      caretEl.style.width = `${w}px`;
+      caretEl.style.height = `${h * 0.84}px`;
+    } else {
+      s.ty = el.offsetTop + h * 0.86;
+      caretEl.style.width = `${w}px`;
+      caretEl.style.height = '3px';
+    }
 
     // Keep the caret on the 2nd visible line once past the first line.
     const line = Math.floor((el.offsetTop + h / 2) / lineH);
@@ -89,18 +118,17 @@ export function TypingTest({ state, readings }: Props) {
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const render = () => (caretEl.style.transform = `translate(${s.x}px, ${s.y}px)`);
     if (!s.placed || reduced || Math.abs(s.ty - s.y) > lineH * 1.5) {
-      // First placement, reduced motion, or a jump of more than a line: snap.
-      Object.assign(s, { x: s.tx, y: s.ty, vx: 0, vy: 0, placed: true });
+      cancelAnimationFrame(s.raf);
+      Object.assign(s, { x: s.tx, y: s.ty, vx: 0, vy: 0, raf: 0, placed: true });
       render();
       return;
     }
     if (!s.raf) {
       s.last = performance.now();
       const OMEGA = 50; // stiffness: higher = snappier. 50 ≈ lands in 90ms; try 35 (floaty) – 70 (snappy)
-      const tick = (now: number) => {
-        const dt = Math.min(0.05, (now - s.last) / 1000);
-        s.last = now;
-        // Implicit (unconditionally stable) critically damped spring step.
+      const tick = (t: number) => {
+        const dt = Math.min(0.05, (t - s.last) / 1000);
+        s.last = t;
         const w2 = OMEGA * OMEGA;
         const f = 1 + 2 * dt * OMEGA;
         const inv = 1 / (f + dt * dt * w2);
@@ -112,10 +140,7 @@ export function TypingTest({ state, readings }: Props) {
         s.y = ny;
         const settled = Math.abs(s.tx - s.x) < 0.1 && Math.abs(s.ty - s.y) < 0.1 && Math.abs(s.vx) + Math.abs(s.vy) < 1;
         if (settled) {
-          s.x = s.tx;
-          s.y = s.ty;
-          s.vx = s.vy = 0;
-          s.raf = 0;
+          Object.assign(s, { x: s.tx, y: s.ty, vx: 0, vy: 0, raf: 0 });
         } else {
           s.raf = requestAnimationFrame(tick);
         }
@@ -123,50 +148,32 @@ export function TypingTest({ state, readings }: Props) {
       };
       s.raf = requestAnimationFrame(tick);
     }
-  }, [caret, state.target, layoutTick]);
+  }, [cur, pos, state.words, layoutTick, caretStyle]);
 
   // Solid caret while typing; blink only after a short pause.
   useEffect(() => {
     const el = caretRef.current;
-    if (!el || caret === 0) return;
+    if (!el) return;
+    if (state.keystrokes.length === 0) {
+      el.classList.add('idle');
+      return;
+    }
     el.classList.remove('idle');
     clearTimeout(idleTimer.current);
     idleTimer.current = window.setTimeout(() => el.classList.add('idle'), 600);
-  }, [caret, state.keystrokes.length]);
-
-  // Only re-render the letters when the text or typed input changes (not on
-  // every camera update), keeping the main thread free for smooth motion.
-  const letters = useMemo(
-    () =>
-      words.map((w, wi) => (
-        <span className="word" key={wi}>
-          {[...w.text].map((c, j) => (
-            <span key={j} data-i={w.start + j} className={charClass(w.start + j)}>
-              {c}
-            </span>
-          ))}
-          {wi < words.length - 1 && (
-            <span data-i={w.start + w.text.length} className={`${charClass(w.start + w.text.length)} space`}>
-              {' '}
-            </span>
-          )}
-        </span>
-      )),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [words, state.typed],
-  );
+  }, [state.keystrokes.length]);
 
   return (
     <section className="typing-test">
       <div className="live-stats">
-        <span>
+        <span className="counter">
+          {stats.remainingS !== null ? Math.ceil(stats.remainingS) : `${stats.wordsDone}/${state.words.length}`}
+        </span>
+        <span className="secondary-stat">
           <strong>{Math.round(stats.wpm)}</strong> wpm
         </span>
-        <span>
+        <span className="secondary-stat">
           <strong>{Math.round(stats.accuracy)}%</strong> acc
-        </span>
-        <span>
-          <strong>{stats.elapsedS.toFixed(0)}s</strong>
         </span>
         <span className="form-alerts" aria-live="polite">
           {alerts.map((a) => (
@@ -176,20 +183,25 @@ export function TypingTest({ state, readings }: Props) {
           ))}
         </span>
       </div>
-      <div className="progress">
-        <div style={{ width: `${stats.progress * 100}%` }} />
-      </div>
 
       <div className="words-viewport" style={{ maxHeight: `${VISIBLE_LINES * 1.75}em` }}>
         <div className="words" ref={innerRef} aria-label="Text to type">
-          {letters}
-          <div ref={caretRef} className="caret idle" />
+          {state.words.map((w, i) => (
+            <Word
+              key={i}
+              word={w}
+              typed={state.input[i] ?? ''}
+              index={i}
+              status={i < cur ? 'done' : i === cur ? 'current' : 'pending'}
+            />
+          ))}
+          <div ref={caretRef} className={`caret caret-${caretStyle} idle`} />
         </div>
       </div>
 
-      <p className="hint">
+      <p className="hint focus-hide">
         {state.startedAt === null ? 'Start typing to begin. ' : ''}
-        <kbd>Tab</kbd> restart · <kbd>Esc</kbd> new text
+        <kbd>Tab</kbd> new test · <kbd>Esc</kbd> restart · <kbd>Ctrl</kbd>+<kbd>Backspace</kbd> delete word
       </p>
     </section>
   );

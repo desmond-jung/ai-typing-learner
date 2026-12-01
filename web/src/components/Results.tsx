@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { keyLabel, type Analysis, type KeyStat, type WordStat } from '../analysis/analyze';
+import { TimelineChart } from './TimelineChart';
 
 // Sequential blue ramp, dark-surface order: near-surface (low) -> bright (high).
 const RAMP = ['#0e3d7e', '#0f4a96', '#1757ac', '#1b64be', '#2370cd', '#257de0', '#338ced', '#519ced', '#6aabf1', '#84b9f3', '#9dc8f7', '#b6d5f8', '#cce3fd'];
@@ -267,13 +268,14 @@ function FormCard({ a }: { a: Analysis }) {
 
 interface Props {
   a: Analysis;
+  label: string;
   weak: string[];
   onNext: () => void;
   onRetry: () => void;
   onDrill: () => void;
 }
 
-export function Results({ a, weak, onNext, onRetry, onDrill }: Props) {
+export function Results({ a, label, weak, onNext, onRetry, onDrill }: Props) {
   const avg = a.overallMedianMs;
   const slower = (k: KeyStat) =>
     avg && k.medianMs
@@ -284,31 +286,44 @@ export function Results({ a, weak, onNext, onRetry, onDrill }: Props) {
     <section className="results">
       <div className="tiles">
         <div className="tile hero">
-          <div className="tile-label">WPM</div>
+          <div className="tile-label">wpm</div>
           <div className="tile-value">{Math.round(a.wpm)}</div>
         </div>
-        <div className="tile">
-          <div className="tile-label">Accuracy</div>
-          <div className="tile-value">{a.accuracy.toFixed(1)}%</div>
+        <div className="tile hero">
+          <div className="tile-label">accuracy</div>
+          <div className="tile-value">{Math.round(a.accuracy)}%</div>
         </div>
         <div className="tile">
-          <div className="tile-label">Raw WPM</div>
+          <div className="tile-label">raw</div>
           <div className="tile-value">{Math.round(a.rawWpm)}</div>
         </div>
-        <div className="tile">
-          <div className="tile-label">Median key time</div>
-          <div className="tile-value">{ms(avg)}</div>
+        <div className="tile" title="How steady your speed was from second to second">
+          <div className="tile-label">consistency</div>
+          <div className="tile-value">{a.consistency === null ? '–' : `${Math.round(a.consistency)}%`}</div>
+        </div>
+        <div className="tile" title="correct / incorrect / extra / missed">
+          <div className="tile-label">characters</div>
+          <div className="tile-value chars">
+            <span className="c-ok">{a.chars.correct}</span>/<span className="c-bad">{a.chars.incorrect}</span>/
+            <span className="c-bad">{a.chars.extra}</span>/<span>{a.chars.missed}</span>
+          </div>
         </div>
         <div className="tile">
-          <div className="tile-label">Time</div>
+          <div className="tile-label">time</div>
           <div className="tile-value">{a.durationS.toFixed(1)}s</div>
         </div>
+      </div>
+      <div className="test-label">
+        <span>{label}</span>
+        <span className="hint-inline">
+          <kbd>Tab</kbd> next test · <kbd>Esc</kbd> repeat
+        </span>
       </div>
 
       <div className="actions">
         <button onClick={onNext}>Next test</button>
         <button className="secondary" onClick={onRetry}>
-          Retry same text
+          Repeat this text
         </button>
         {weak.length > 0 && (
           <button className="secondary" onClick={onDrill}>
@@ -317,13 +332,14 @@ export function Results({ a, weak, onNext, onRetry, onDrill }: Props) {
         )}
       </div>
 
+      <TimelineChart points={a.timeline} tracked={a.form !== null} />
       <KeyboardHeatmap a={a} />
       <WordTimings words={a.slowestWords} />
 
       <div className="two-col">
         <KeyList
           title="Slowest keys"
-          sub="Median time to reach each key from the previous one."
+          sub={`Median time to reach each key from the previous one. Your overall median is ${ms(avg)}.`}
           rows={a.slowestKeys.map((k) => ({ label: keyLabel(k.key), value: ms(k.medianMs), detail: slower(k) }))}
         />
         <KeyList

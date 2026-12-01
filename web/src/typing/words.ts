@@ -1,4 +1,5 @@
-// ~300 common English words (lowercase, letters only).
+// Word lists and text generation (punctuation / numbers / drills / custom text).
+
 export const WORDS = `the be to of and a in that have it for not on with he as you do at this but his by from
 they we say her she or an will my one all would there their what so up out if about who get which go me when
 make can like time no just him know take people into year your good some could them see other than then now
@@ -18,28 +19,71 @@ amazing explain extra galaxy oxygen vivid wizard beyond quickly justify knowledg
 
 export type Rng = () => number;
 
-export function generateWords(count: number, rng: Rng = Math.random, pool: string[] = WORDS): string {
+export interface TextOptions {
+  punctuation: boolean;
+  numbers: boolean;
+}
+
+export const PLAIN: TextOptions = { punctuation: false, numbers: false };
+
+function pickWords(count: number, rng: Rng, pool: string[]): string[] {
   const out: string[] = [];
   while (out.length < count) {
     const w = pool[Math.floor(rng() * pool.length)];
     if (w !== out[out.length - 1]) out.push(w);
   }
-  return out.join(' ');
+  return out;
+}
+
+/** Turns plain words into sentence-like text with capitals, punctuation and numbers. */
+export function decorate(words: string[], opts: TextOptions, rng: Rng): string[] {
+  const out: string[] = [];
+  let capitalize = true;
+  words.forEach((word, i) => {
+    let w = word;
+    if (opts.numbers && rng() < 0.12) {
+      w = String(Math.floor(rng() * (rng() < 0.6 ? 100 : 10000)));
+    }
+    if (!opts.punctuation) {
+      out.push(w);
+      return;
+    }
+    if (capitalize && /^[a-z]/.test(w)) w = w[0].toUpperCase() + w.slice(1);
+    capitalize = false;
+    const r = rng();
+    if (i === words.length - 1) w += '.';
+    else if (r < 0.08) [w, capitalize] = [w + '.', true];
+    else if (r < 0.1) [w, capitalize] = [w + '?', true];
+    else if (r < 0.11) [w, capitalize] = [w + '!', true];
+    else if (r < 0.21) w += ',';
+    else if (r < 0.225) w += ';';
+    else if (r < 0.235) w += ':';
+    else if (r < 0.26) w = `"${w}"`;
+    else if (r < 0.275) w = `(${w})`;
+    out.push(w);
+    if (r >= 0.275 && r < 0.29 && i < words.length - 1) out.push('-');
+  });
+  return out;
+}
+
+export function generateWords(count: number, opts: TextOptions = PLAIN, rng: Rng = Math.random, pool = WORDS): string[] {
+  return decorate(pickWords(count, rng, pool), opts, rng);
 }
 
 /**
- * Drill text built from words that contain the given weak keys, weighted by
- * how many weak-key occurrences each word has. Falls back to the full list if
- * too few words match.
+ * Drill words that contain the given weak keys, weighted by how many weak-key
+ * occurrences each word has. Falls back to the full list if too few match.
  */
-export function generateDrill(weakKeys: string[], count: number, rng: Rng = Math.random): string {
+export function generateDrill(weakKeys: string[], count: number, opts: TextOptions = PLAIN, rng: Rng = Math.random): string[] {
   const keys = new Set(weakKeys.map((k) => k.toLowerCase()).filter((k) => k.trim()));
-  if (keys.size === 0) return generateWords(count, rng);
   const weighted: string[] = [];
   for (const w of WORDS) {
     const hits = [...w].filter((c) => keys.has(c)).length;
     for (let i = 0; i < hits; i++) weighted.push(w);
   }
-  if (new Set(weighted).size < 8) return generateWords(count, rng);
-  return generateWords(count, rng, weighted);
+  const pool = new Set(weighted).size >= 8 ? weighted : WORDS;
+  return generateWords(count, opts, rng, pool);
 }
+
+/** Splits pasted custom text into words (whitespace collapsed). */
+export const parseCustom = (text: string): string[] => text.trim().split(/\s+/).filter(Boolean);
