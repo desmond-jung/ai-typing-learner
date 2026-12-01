@@ -1,6 +1,0 @@
-# MediaPipe pulls in opencv-contrib-python; don't also install opencv-python (they conflict).
-mediapipe==1.2.3
-opencv-contrib-python==5.1.0.95
-numpy==2.5.5
-pynput==1.8.2
-pytest==9.2.0
