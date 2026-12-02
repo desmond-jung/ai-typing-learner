@@ -7,6 +7,8 @@ interface Props {
   tracking: Tracking;
   options: TrackingOptions;
   onOptions: (o: TrackingOptions) => void;
+  calibrated: boolean;
+  onCalibrate: () => void;
 }
 
 function HandCard({ side, reading }: { side: 'Left' | 'Right'; reading?: HandReading }) {
@@ -55,7 +57,7 @@ function HandCard({ side, reading }: { side: 'Left' | 'Right'; reading?: HandRea
   );
 }
 
-export function CameraPanel({ tracking, options, onOptions }: Props) {
+export function CameraPanel({ tracking, options, onOptions, calibrated, onCalibrate }: Props) {
   const { videoRef, canvasRef, status, error, readings, fps, devices, recalibrate } = tracking;
   const bySide = Object.fromEntries(readings.map((r) => [r.side, r]));
   const message =
@@ -124,10 +126,28 @@ export function CameraPanel({ tracking, options, onOptions }: Props) {
               />
               Swap L/R
             </label>
+            {calibrated && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={options.showKeyMap}
+                  onChange={(e) => onOptions({ ...options, showKeyMap: e.target.checked })}
+                />
+                Key map
+              </label>
+            )}
           </div>
-          <button className="secondary" onClick={recalibrate} disabled={status !== 'running'}>
-            Recalibrate posture
-          </button>
+          <div className="cal-buttons">
+            <button className={calibrated ? 'secondary' : ''} onClick={(e) => { e.currentTarget.blur(); onCalibrate(); }} disabled={status !== 'running'}>
+              {calibrated ? 'Recalibrate fingers' : 'Calibrate fingers'}
+            </button>
+            <button className="secondary" onClick={(e) => { e.currentTarget.blur(); recalibrate(); }} disabled={status !== 'running'}>
+              Recalibrate posture
+            </button>
+          </div>
+          {!calibrated && status === 'running' && (
+            <p className="cal-hint">Calibrate fingers once (about 30 s) so the app learns where your keys are. Finger detection is much more accurate after.</p>
+          )}
         </div>
       </div>
     </aside>

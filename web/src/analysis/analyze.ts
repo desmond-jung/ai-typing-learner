@@ -12,7 +12,11 @@
 // - an extra letter past the end of a word -> space (you should have moved on)
 // - space pressed with letters still left -> the first skipped letter
 
+import { ALL_FINGERS, expectedFingers, type FingerId } from '../typing/fingerMap';
 import { charCounts, currentWord, type CharCounts, type Keystroke, type TestState } from '../typing/test';
+import { attributeFinger, MIN_CONFIDENCE, type HandFrame } from '../vision/fingerAttribution';
+import type { KeyboardMap } from '../vision/keyboardMap';
+import { buildInsights, findPatterns, pickMoments, type Insight, type Moment, type Patterns } from './patterns';
 
 export const PAUSE_MS = 2000;
 export const MIN_SAMPLES = 2;
@@ -69,6 +73,43 @@ export interface TimelinePoint {
   bent: number | null; // fraction of tracked keystrokes in this second with a bent wrist
 }
 
+export interface FingerKeyStat {
+  key: string;
+  expected: FingerId[];
+  used: Partial<Record<FingerId, number>>;
+  total: number;
+  wrong: number;
+  majority: FingerId;
+}
+
+export interface FingerHabit {
+  key: string;
+  used: FingerId;
+  count: number;
+  total: number;
+  expected: FingerId[];
+}
+
+export interface FingerStat {
+  finger: FingerId;
+  presses: number;
+  expected: number; // presses the chart assigns to this finger (same keystrokes)
+  errors: number;
+  medianMs: number | null;
+}
+
+export interface FingerAnalysis {
+  strokes: number; // keystrokes on keys that have a chart finger
+  attributed: number; // ...that the camera could credit to a finger confidently
+  correct: number;
+  correctPct: number | null;
+  perKey: Record<string, FingerKeyStat>;
+  habits: FingerHabit[];
+  fingers: FingerStat[];
+  /** Finger credited for each keystroke (confident attributions only). */
+  byStroke: Map<Keystroke, FingerId>;
+}
+
 export interface Analysis {
   durationS: number;
   wpm: number;
@@ -86,6 +127,10 @@ export interface Analysis {
   slowestWords: WordStat[];
   timeline: TimelinePoint[];
   form: FormAnalysis | null;
+  fingers: FingerAnalysis | null;
+  patterns: Patterns;
+  moments: Moment[];
+  insights: Insight[];
 }
 
 export function median(xs: number[]): number | null {
@@ -105,7 +150,7 @@ export function expectedKey(s: Keystroke, words: string[]): string {
   return s.expected === '' ? ' ' : s.expected.toLowerCase();
 }
 
-export function analyze(state: TestState): Analysis {
+export function analyze(state: TestState, frames: HandFrame[] = [], aspect = 16 / 9, map: KeyboardMap | null = null): Analysis {
   const all = state.keystrokes;
   const strokes = all.filter((k) => k.kind !== 'backspace');
   const keys: Record<string, KeyStat> = {};
@@ -243,6 +288,12 @@ export function analyze(state: TestState): Analysis {
   const errors = strokes.filter((k) => !k.correct).length;
   const typedChars = state.input.reduce((n, w) => n + w.length, 0) + chars.spaces;
 
+  const fingers = analyzeFingers(strokes, frames, aspect, latencyOf, map);
+  const overallMedianMs = median(cleanLatencies);
+  const patterns = findPatterns(state, latencyOf);
+  const moments = pickMoments(state, latencyOf, overallMedianMs, fingers?.byStroke ?? new Map());
+  const insights = buildInsights({ habits: fingers?.habits ?? [], patterns, mostMissed, pctBent: form?.pctBent ?? null });
+
   return {
     durationS,
     wpm: minutes > 0 ? (chars.correct + chars.correctSpaces) / 5 / minutes : 0,
@@ -252,7 +303,7 @@ export function analyze(state: TestState): Analysis {
     chars,
     strokes: strokes.length,
     errors,
-    overallMedianMs: median(cleanLatencies),
+    overallMedianMs,
     keys,
     slowestKeys,
     mostMissed,
@@ -260,6 +311,76 @@ export function analyze(state: TestState): Analysis {
     slowestWords,
     timeline,
     form,
+    fingers,
+    patterns,
+    moments,
+    insights,
+  };
+}
+
+/** Which finger pressed each key (from the camera) vs the touch-typing chart. */
+export function analyzeFingers(
+  strokes: Keystroke[],
+  frames: HandFrame[],
+  aspect: number,
+  latencyOf: Map<Keystroke, number> = new Map(),
+  map: KeyboardMap | null = null,
+): FingerAnalysis | null {
+  if (!frames.some((f) => f.hands.length)) return null;
+  frames = [...frames].sort((x, y) => x.t - y.t);
+  const perKey: Record<string, FingerKeyStat> = {};
+  const fingerStats = new Map<FingerId, FingerStat>(
+    ALL_FINGERS.map((f) => [f, { finger: f, presses: 0, expected: 0, errors: 0, medianMs: null }]),
+  );
+  const latencies = new Map<FingerId, number[]>();
+  let total = 0;
+  let attributed = 0;
+  let correct = 0;
+  const byStroke = new Map<Keystroke, FingerId>();
+
+  for (const s of strokes) {
+    const expected = expectedFingers(s.typed);
+    if (!expected.length) continue;
+    total++;
+    const a = attributeFinger(frames, s.t, s.typed, aspect, map);
+    if (!a || a.confidence < MIN_CONFIDENCE) continue;
+    attributed++;
+    byStroke.set(s, a.finger);
+    const ok = expected.includes(a.finger);
+    if (ok) correct++;
+    const key = s.typed.toLowerCase();
+    const k = (perKey[key] ??= { key, expected, used: {}, total: 0, wrong: 0, majority: a.finger });
+    k.total++;
+    k.used[a.finger] = (k.used[a.finger] ?? 0) + 1;
+    if (!ok) k.wrong++;
+    const fs = fingerStats.get(a.finger)!;
+    fs.presses++;
+    if (!s.correct) fs.errors++;
+    // Keys with more than one accepted finger (space, b, 6) count toward the one you used.
+    fingerStats.get(ok ? a.finger : expected[0])!.expected++;
+    if (latencyOf.has(s)) (latencies.get(a.finger) ?? latencies.set(a.finger, []).get(a.finger)!).push(latencyOf.get(s)!);
+  }
+
+  const habits: FingerHabit[] = [];
+  for (const k of Object.values(perKey)) {
+    const entries = Object.entries(k.used) as [FingerId, number][];
+    k.majority = entries.sort((x, y) => y[1] - x[1])[0][0];
+    for (const [finger, count] of entries) {
+      if (!k.expected.includes(finger)) habits.push({ key: k.key, used: finger, count, total: k.total, expected: k.expected });
+    }
+  }
+  habits.sort((a, b) => b.count - a.count || b.count / b.total - a.count / a.total);
+  for (const [f, xs] of latencies) fingerStats.get(f)!.medianMs = median(xs);
+
+  return {
+    strokes: total,
+    attributed,
+    correct,
+    correctPct: attributed ? (100 * correct) / attributed : null,
+    perKey,
+    habits: habits.slice(0, 8),
+    fingers: [...fingerStats.values()],
+    byStroke,
   };
 }
 

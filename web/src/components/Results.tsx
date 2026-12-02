@@ -1,12 +1,17 @@
 import { useState } from 'react';
-import { keyLabel, type Analysis, type KeyStat, type WordStat } from '../analysis/analyze';
+import { keyLabel, type Analysis, type KeyStat } from '../analysis/analyze';
+import type { Insight, PatternGroup, SameFingerGroup } from '../analysis/patterns';
+import { expectedFingers, FINGER_COLORS, fingerColor, fingerLabel, type FingerId } from '../typing/fingerMap';
+import type { Clip } from '../vision/useClipRecorder';
+import type { Drill, ProgressMap } from '../analysis/practice';
+import { PracticePlanCard } from './Practice';
+import { Replay } from './Replay';
 import { TimelineChart } from './TimelineChart';
 
 // Sequential blue ramp, dark-surface order: near-surface (low) -> bright (high).
 const RAMP = ['#0e3d7e', '#0f4a96', '#1757ac', '#1b64be', '#2370cd', '#257de0', '#338ced', '#519ced', '#6aabf1', '#84b9f3', '#9dc8f7', '#b6d5f8', '#cce3fd'];
 const rampColor = (t: number) => RAMP[Math.round(Math.min(1, Math.max(0, t)) * (RAMP.length - 1))];
 const inkOn = (t: number) => (t > 0.55 ? '#191919' : '#efefef');
-
 const ROWS = ['qwertyuiop', 'asdfghjkl;', 'zxcvbnm,./'];
 const ms = (v: number | null) => (v === null ? '–' : `${Math.round(v)} ms`);
 
@@ -29,43 +34,120 @@ function Tooltip({ tip }: { tip: Tip | null }) {
   );
 }
 
-function KeyboardHeatmap({ a }: { a: Analysis }) {
-  const [mode, setMode] = useState<'speed' | 'misses'>('speed');
+const tipAt = (e: React.MouseEvent, lines: string[]): Tip => {
+  const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+  return { x: r.left + r.width / 2, y: r.top, lines };
+};
+
+/** Renders text with **emphasis** segments. */
+function Rich({ text }: { text: string }) {
+  return (
+    <>
+      {text.split(/(\*\*[^*]+\*\*)/).map((part, i) =>
+        part.startsWith('**') ? <strong key={i}>{part.slice(2, -2)}</strong> : <span key={i}>{part}</span>,
+      )}
+    </>
+  );
+}
+
+// ---------------------------------------------------------------------------
+
+const INSIGHT_META: Record<Insight['kind'], { icon: string; label: string }> = {
+  finger: { icon: '✋', label: 'Finger' },
+  pattern: { icon: '⇄', label: 'Pattern' },
+  accuracy: { icon: '✕', label: 'Accuracy' },
+  posture: { icon: '⌒', label: 'Posture' },
+  good: { icon: '✓', label: 'Nice' },
+};
+
+function WhatToWorkOn({ insights, calibrated }: { insights: Insight[]; calibrated: boolean }) {
+  return (
+    <div className="card">
+      <div className="card-header">
+        <h3>What to work on</h3>
+      </div>
+      {!calibrated && insights.some((i) => i.kind === 'finger') && <CalibrationNotice />}
+      <ol className="insights">
+        {insights.map((ins, i) => (
+          <li key={i} className={`insight ${ins.kind}`}>
+            <span className="insight-tag">
+              <span aria-hidden>{INSIGHT_META[ins.kind].icon}</span> {INSIGHT_META[ins.kind].label}
+            </span>
+            <span className="insight-text">
+              <Rich text={ins.text} />
+            </span>
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+
+function WrongFingers({ a, calibrated }: { a: Analysis; calibrated: boolean }) {
+  const f = a.fingers;
+  const hasFingers = !!f && Object.keys(f.perKey).length > 0;
+  const [mode, setMode] = useState<'fingers' | 'speed' | 'misses'>(hasFingers ? 'fingers' : 'speed');
   const [tip, setTip] = useState<Tip | null>(null);
+
   const value = (k?: KeyStat) =>
     !k ? null : mode === 'speed' ? (k.latencies.length ? k.medianMs : null) : k.attempts ? k.errorRate * 100 : null;
-  const vals = Object.values(a.keys).map(value).filter((v): v is number => v !== null);
+  const vals = mode === 'fingers' ? [] : Object.values(a.keys).map(value).filter((v): v is number => v !== null);
   const lo = mode === 'speed' ? Math.min(...vals) : 0;
   const hi = Math.max(...vals, mode === 'speed' ? lo + 1 : 1);
   const fmt = (v: number) => (mode === 'speed' ? `${Math.round(v)} ms` : `${Math.round(v)}%`);
 
   const keyCell = (char: string, wide = false) => {
+    const label = wide ? 'space' : char;
+    if (mode === 'fingers') {
+      const fk = f?.perKey[char];
+      const expected = expectedFingers(char);
+      const wrong = fk && !expected.includes(fk.majority);
+      const strip = expected[0] ? fingerColor(expected[0]) : 'transparent';
+      const used = fk ? (Object.entries(fk.used) as [FingerId, number][]).sort((x, y) => y[1] - x[1]) : [];
+      return (
+        <div
+          key={char}
+          className={`key finger-key ${wide ? 'space-key' : ''} ${fk ? '' : 'no-data'}`}
+          style={fk ? { background: fingerColor(fk.majority), color: '#111', boxShadow: `inset 0 -4px 0 ${strip}` } : { boxShadow: `inset 0 -4px 0 ${strip}` }}
+          onMouseEnter={(e) =>
+            setTip(
+              tipAt(e, [
+                keyLabel(char),
+                `Should be: ${expected.map((x) => fingerLabel(x)).join(' or ') || '–'}`,
+                fk ? `You used: ${used.map(([x, n]) => `${fingerLabel(x)} ×${n}`).join(', ')}` : 'No finger data for this key',
+              ]),
+            )
+          }
+          onMouseLeave={() => setTip(null)}
+        >
+          {label}
+          {wrong && <span className="finger-wrong" aria-label="wrong finger">✕</span>}
+        </div>
+      );
+    }
     const k = a.keys[char];
     const v = value(k);
     const t = v === null ? null : (v - lo) / (hi - lo || 1);
-    const style = t === null ? undefined : { background: rampColor(t), color: inkOn(t) };
     return (
       <div
         key={char}
         className={`key ${wide ? 'space-key' : ''} ${t === null ? 'no-data' : ''}`}
-        style={style}
-        onMouseEnter={(e) => {
-          const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-          setTip({
-            x: r.left + r.width / 2,
-            y: r.top,
-            lines: k
-              ? [
-                  keyLabel(char),
-                  `Median time: ${ms(k.medianMs)} (${k.latencies.length} clean)`,
-                  `Missed ${k.errors} of ${k.attempts} (${Math.round(k.errorRate * 100)}%)`,
-                ]
-              : [keyLabel(char), 'Not typed in this test'],
-          });
-        }}
+        style={t === null ? undefined : { background: rampColor(t), color: inkOn(t) }}
+        onMouseEnter={(e) =>
+          setTip(
+            tipAt(
+              e,
+              k
+                ? [keyLabel(char), `Median time: ${ms(k.medianMs)} (${k.latencies.length} clean)`, `Missed ${k.errors} of ${k.attempts} (${Math.round(k.errorRate * 100)}%)`]
+                : [keyLabel(char), 'Not typed in this test'],
+            ),
+          )
+        }
         onMouseLeave={() => setTip(null)}
       >
-        {wide ? 'space' : char}
+        {label}
       </div>
     );
   };
@@ -73,8 +155,13 @@ function KeyboardHeatmap({ a }: { a: Analysis }) {
   return (
     <div className="card">
       <div className="card-header">
-        <h3>Keyboard</h3>
+        <h3>Wrong fingers</h3>
         <div className="segmented" role="tablist">
+          {hasFingers && (
+            <button className={mode === 'fingers' ? 'active' : ''} onClick={() => setMode('fingers')}>
+              Finger used
+            </button>
+          )}
           <button className={mode === 'speed' ? 'active' : ''} onClick={() => setMode('speed')}>
             Time to press
           </button>
@@ -83,110 +170,127 @@ function KeyboardHeatmap({ a }: { a: Analysis }) {
           </button>
         </div>
       </div>
-      <div className="keyboard">
-        {ROWS.map((row, i) => (
-          <div className="key-row" key={row} style={{ paddingLeft: `${i * 18}px` }}>
-            {[...row].map((c) => keyCell(c))}
-          </div>
-        ))}
-        <div className="key-row space-row">{keyCell(' ', true)}</div>
-      </div>
-      {vals.length > 0 && (
-        <div className="legend">
-          <span>{fmt(lo)}</span>
-          <div className="legend-bar" style={{ background: `linear-gradient(90deg, ${RAMP.join(',')})` }} />
-          <span>{fmt(hi)}</span>
-          <span className="legend-note">{mode === 'speed' ? 'brighter = slower' : 'brighter = missed more'}</span>
-        </div>
+      {!calibrated && f && <CalibrationNotice />}
+      {f && (
+        <p className="card-sub">
+          <strong className="hl">{f.correctPct === null ? '–' : `${Math.round(f.correctPct)}%`}</strong> of keystrokes used the correct finger
+          ({f.attributed} of {f.strokes} credited by the camera). Compared with the standard touch-typing chart.
+        </p>
       )}
-      <Tooltip tip={tip} />
-    </div>
-  );
-}
 
-function WordTimings({ words }: { words: WordStat[] }) {
-  const [tip, setTip] = useState<Tip | null>(null);
-  if (!words.length) return null;
-  const max = Math.max(...words.flatMap((w) => w.letters.map((l) => l.ms ?? 0)));
-  return (
-    <div className="card">
-      <div className="card-header">
-        <h3>Slowest words, letter by letter</h3>
-      </div>
-      <p className="card-sub">
-        Each bar is the time from the previous key to that letter. The <span className="swatch slow" /> orange bar is
-        where you hesitated most.
-      </p>
-      <div className="word-timings">
-        {words.map((w, wi) => (
-          <div className="word-timing" key={wi}>
-            <div className="bars">
-              {w.letters.map((l, j) => {
-                const slow = j === w.slowestIndex && l.ms !== null;
-                return (
-                  <div
-                    className="bar-col"
-                    key={j}
-                    onMouseEnter={(e) => {
-                      const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-                      setTip({
-                        x: r.left + r.width / 2,
-                        y: r.top,
-                        lines: [
-                          `"${l.char}" in ${w.word}`,
-                          l.ms === null ? 'No clean timing (typo or pause)' : `${Math.round(l.ms)} ms`,
-                          ...(l.error ? ['Mistyped at least once'] : []),
-                        ],
-                      });
-                    }}
-                    onMouseLeave={() => setTip(null)}
-                  >
-                    <div
-                      className={`bar ${slow ? 'slow' : ''} ${l.ms === null ? 'empty' : ''}`}
-                      style={{ height: l.ms === null ? 2 : `${Math.max(4, (l.ms / max) * 100)}%` }}
-                    >
-                      {slow && <span className="bar-label">{Math.round(l.ms!)}</span>}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-            <div className="letters">
-              {w.letters.map((l, j) => (
-                <span key={j} className={l.error ? 'err' : ''}>
-                  {l.char}
-                  {l.error && <sup>✕</sup>}
+      <div className="wrong-fingers">
+        <div>
+          <div className="keyboard">
+            {ROWS.map((row, i) => (
+              <div className="key-row" key={row} style={{ paddingLeft: `${i * 18}px` }}>
+                {[...row].map((c) => keyCell(c))}
+              </div>
+            ))}
+            <div className="key-row space-row">{keyCell(' ', true)}</div>
+          </div>
+          {mode === 'fingers' ? (
+            <div className="legend">
+              {Object.entries(FINGER_COLORS).map(([name, color]) => (
+                <span className="lg" key={name}>
+                  <i className="band" style={{ background: color }} />
+                  {name}
                 </span>
               ))}
+              <span className="legend-note">key = finger you used · strip = correct finger · ✕ = wrong</span>
             </div>
-            <div className="word-avg">{Math.round(w.avgMs)} ms avg</div>
-          </div>
-        ))}
+          ) : (
+            vals.length > 0 && (
+              <div className="legend">
+                <span>{fmt(lo)}</span>
+                <div className="legend-bar" style={{ background: `linear-gradient(90deg, ${RAMP.join(',')})` }} />
+                <span>{fmt(hi)}</span>
+                <span className="legend-note">{mode === 'speed' ? 'brighter = slower' : 'brighter = missed more'}</span>
+              </div>
+            )
+          )}
+        </div>
+
+        <div className="habits">
+          {!f ? (
+            <p className="empty">No hand data was recorded. Keep both hands visible to the camera while you type to see which fingers you use.</p>
+          ) : f.habits.length === 0 ? (
+            <p className="empty">{f.attributed ? 'Every credited keystroke used the correct finger.' : 'Not enough credited keystrokes yet.'}</p>
+          ) : (
+            <table className="key-table">
+              <thead>
+                <tr>
+                  <th>Letter</th>
+                  <th>You used</th>
+                  <th>Should be</th>
+                  <th className="num">Times</th>
+                </tr>
+              </thead>
+              <tbody>
+                {f.habits.map((h) => (
+                  <tr key={h.key + h.used}>
+                    <td>
+                      <kbd>{keyLabel(h.key)}</kbd>
+                    </td>
+                    <td>
+                      <span className="finger-swatch" style={{ background: fingerColor(h.used) }} />
+                      {fingerLabel(h.used)}
+                    </td>
+                    <td>
+                      <span className="finger-swatch" style={{ background: fingerColor(h.expected[0]) }} />
+                      {h.expected.map((e) => fingerLabel(e)).join(' or ')}
+                    </td>
+                    <td className="num">
+                      {h.count}/{h.total}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
       </div>
       <Tooltip tip={tip} />
     </div>
   );
 }
 
-function KeyList({ title, sub, rows }: { title: string; sub: string; rows: { label: string; value: string; detail?: string }[] }) {
+// ---------------------------------------------------------------------------
+
+function Ratio({ r }: { r: number | null }) {
+  if (r === null) return <span className="detail">–</span>;
+  if (r > 0.9 && r < 1.1) return <span className="ratio">about the same</span>;
+  return <span className={r >= 1.25 ? 'ratio bad' : 'ratio'}>{r >= 1 ? `${r.toFixed(1)}× slower` : `${(1 / r).toFixed(1)}× faster`}</span>;
+}
+
+function DoubleLetters({ g, baselineMs }: { g: PatternGroup; baselineMs: number | null }) {
   return (
     <div className="card">
       <div className="card-header">
-        <h3>{title}</h3>
+        <h3>Double letters</h3>
+        <Ratio r={g.ratio} />
       </div>
-      <p className="card-sub">{sub}</p>
-      {rows.length === 0 ? (
-        <p className="empty">Not enough data yet. Try a longer test.</p>
+      <p className="card-sub">The same letter twice in a row (oo, ll, ss). Compared with switching fingers ({ms(baselineMs)}).</p>
+      {g.count === 0 ? (
+        <p className="empty">No double letters in this test.</p>
       ) : (
         <table className="key-table">
+          <thead>
+            <tr>
+              <th>Pair</th>
+              <th className="num">Times</th>
+              <th className="num">Median</th>
+              <th className="num">Errors</th>
+            </tr>
+          </thead>
           <tbody>
-            {rows.map((r, i) => (
-              <tr key={i}>
+            {g.pairs.slice(0, 6).map((p) => (
+              <tr key={p.pair}>
                 <td>
-                  <kbd>{r.label}</kbd>
+                  <kbd>{p.pair}</kbd>
                 </td>
-                <td className="num">{r.value}</td>
-                <td className="detail">{r.detail}</td>
+                <td className="num">{p.count}</td>
+                <td className="num">{ms(p.medianMs)}</td>
+                <td className={`num ${p.errors ? 'c-bad' : ''}`}>{p.errors}</td>
               </tr>
             ))}
           </tbody>
@@ -196,92 +300,82 @@ function KeyList({ title, sub, rows }: { title: string; sub: string; rows: { lab
   );
 }
 
-function FormCard({ a }: { a: Analysis }) {
-  const f = a.form;
-  if (!f) {
-    return (
-      <div className="card">
-        <div className="card-header">
-          <h3>Form</h3>
-        </div>
-        <p className="empty">
-          No posture data. Make sure your hands are visible and calibrated (yellow → green) before you start typing.
-        </p>
-      </div>
-    );
-  }
-  const pct = (v: number | null) => (v === null ? '–' : `${Math.round(v)}%`);
-  const enough = f.bent.strokes >= 5 && f.neutral.strokes >= 5;
+function SameFinger({ groups, baselineMs }: { groups: SameFingerGroup[]; baselineMs: number | null }) {
   return (
     <div className="card">
       <div className="card-header">
-        <h3>Form while typing</h3>
+        <h3>Same-finger pairs</h3>
       </div>
-      <div className="form-grid">
-        <div>
-          <div className="tile-label">Left wrist bent</div>
-          <div className="tile-value">{pct(f.pctBent.Left)}</div>
-        </div>
-        <div>
-          <div className="tile-label">Right wrist bent</div>
-          <div className="tile-value">{pct(f.pctBent.Right)}</div>
-        </div>
-        <div>
-          <div className="tile-label">Fingers lifting</div>
-          <div className="tile-value">{pct(f.pctHighLift)}</div>
-        </div>
-      </div>
-      {enough ? (
-        <table className="key-table compare">
+      <p className="card-sub">
+        Two different letters in a row that the chart gives to one finger (e→d, u→n), so that finger has to move twice. Compared with
+        switching fingers ({ms(baselineMs)}).
+      </p>
+      {groups.length === 0 ? (
+        <p className="empty">No same-finger pairs in this test.</p>
+      ) : (
+        <table className="key-table">
           <thead>
             <tr>
-              <th />
-              <th className="num">Keystrokes</th>
-              <th className="num">Miss rate</th>
-              <th className="num">Median time</th>
+              <th>Finger</th>
+              <th>Pairs</th>
+              <th className="num">Median</th>
+              <th className="num">vs switching</th>
             </tr>
           </thead>
           <tbody>
-            <tr>
-              <td>Wrist neutral</td>
-              <td className="num">{f.neutral.strokes}</td>
-              <td className="num">{(f.neutral.errorRate * 100).toFixed(1)}%</td>
-              <td className="num">{ms(f.neutral.medianMs)}</td>
-            </tr>
-            <tr>
-              <td>Wrist bent</td>
-              <td className="num">{f.bent.strokes}</td>
-              <td className="num">{(f.bent.errorRate * 100).toFixed(1)}%</td>
-              <td className="num">{ms(f.bent.medianMs)}</td>
-            </tr>
+            {groups.slice(0, 6).map((g) => (
+              <tr key={g.finger}>
+                <td className="nowrap">
+                  <span className="finger-swatch" style={{ background: fingerColor(g.finger) }} />
+                  {fingerLabel(g.finger)}
+                </td>
+                <td className="pairs">
+                  {g.pairs.slice(0, 4).map((p) => (
+                    <span key={p.pair} className={`pair-chip ${p.errors ? 'bad' : ''}`} title={`${p.count}× · ${ms(p.medianMs)} · ${p.errors} errors`}>
+                      {p.pair[0]}→{p.pair[1]}
+                      {p.count > 1 && <span className="detail"> ×{p.count}</span>}
+                    </span>
+                  ))}
+                </td>
+                <td className="num">{ms(g.medianMs)}</td>
+                <td className="num">
+                  <Ratio r={g.ratio} />
+                </td>
+              </tr>
+            ))}
           </tbody>
         </table>
-      ) : (
-        <p className="card-sub">
-          Posture was tracked on {f.strokesTracked} keystrokes. A neutral-vs-bent comparison appears once there are at
-          least 5 keystrokes of each.
-        </p>
       )}
     </div>
   );
 }
 
+// ---------------------------------------------------------------------------
+
 interface Props {
   a: Analysis;
   label: string;
-  weak: string[];
-  onNext: () => void;
-  onRetry: () => void;
-  onDrill: () => void;
+  clip: Clip | null;
+  startedAt: number;
+  /** Drills built from this test; omitted on a drill round's own results. */
+  plan?: Drill[];
+  progress?: ProgressMap;
+  onPractice?: (i: number) => void;
+  /** Whether finger calibration has been done (finger results are rough without it). */
+  calibrated?: boolean;
+  onDownloadData?: () => void;
 }
 
-export function Results({ a, label, weak, onNext, onRetry, onDrill }: Props) {
-  const avg = a.overallMedianMs;
-  const slower = (k: KeyStat) =>
-    avg && k.medianMs
-      ? `${k.medianMs >= avg ? '+' : ''}${Math.round(((k.medianMs - avg) / avg) * 100)}% vs your median`
-      : undefined;
+function CalibrationNotice() {
+  return (
+    <p className="cal-notice">
+      Finger detection isn't calibrated yet, so finger results may be wrong. Click <strong>Calibrate fingers</strong> in the camera panel (about 30
+      seconds) before your next test.
+    </p>
+  );
+}
 
+export function Results({ a, label, clip, startedAt, plan, progress, onPractice, calibrated = true, onDownloadData }: Props) {
   return (
     <section className="results">
       <div className="tiles">
@@ -320,56 +414,24 @@ export function Results({ a, label, weak, onNext, onRetry, onDrill }: Props) {
         </span>
       </div>
 
-      <div className="actions">
-        <button onClick={onNext}>Next test</button>
-        <button className="secondary" onClick={onRetry}>
-          Repeat this text
-        </button>
-        {weak.length > 0 && (
-          <button className="secondary" onClick={onDrill}>
-            Practice weak keys: {weak.map(keyLabel).join(' ')}
-          </button>
-        )}
-      </div>
-
       <TimelineChart points={a.timeline} tracked={a.form !== null} />
-      <KeyboardHeatmap a={a} />
-      <WordTimings words={a.slowestWords} />
-
+      <WhatToWorkOn insights={a.insights} calibrated={calibrated} />
+      {plan && progress && onPractice && <PracticePlanCard plan={plan} progress={progress} onStart={onPractice} />}
+      <WrongFingers a={a} calibrated={calibrated} />
       <div className="two-col">
-        <KeyList
-          title="Slowest keys"
-          sub={`Median time to reach each key from the previous one. Your overall median is ${ms(avg)}.`}
-          rows={a.slowestKeys.map((k) => ({ label: keyLabel(k.key), value: ms(k.medianMs), detail: slower(k) }))}
-        />
-        <KeyList
-          title="Most missed keys"
-          sub="What you typed instead is shown on the right."
-          rows={a.mostMissed.map((k) => ({
-            label: keyLabel(k.key),
-            value: `${k.errors}/${k.attempts}`,
-            detail:
-              'typed ' +
-              Object.entries(k.confusions)
-                .sort((x, y) => y[1] - x[1])
-                .map(([c, n]) => `${keyLabel(c)}${n > 1 ? ` ×${n}` : ''}`)
-                .join(', '),
-          }))}
-        />
+        <DoubleLetters g={a.patterns.doubles} baselineMs={a.patterns.baselineMs} />
+        <SameFinger groups={a.patterns.sameFinger} baselineMs={a.patterns.baselineMs} />
       </div>
-
-      <div className="two-col">
-        <KeyList
-          title="Slowest transitions"
-          sub="Key pairs that take you longest to move between."
-          rows={a.slowestBigrams.map((b) => ({
-            label: `${keyLabel(b.from)} → ${keyLabel(b.to)}`,
-            value: ms(b.medianMs),
-            detail: `${b.count}×`,
-          }))}
-        />
-        <FormCard a={a} />
-      </div>
+      <Replay clip={clip} moments={a.moments} startedAt={startedAt} />
+      {onDownloadData && (
+        <p className="data-download">
+          Finger detection looking wrong?{' '}
+          <button className="link" onClick={onDownloadData}>
+            Download this test's tracking data
+          </button>{' '}
+          (hand positions and keystrokes only, no video) to help tune it.
+        </p>
+      )}
     </section>
   );
 }

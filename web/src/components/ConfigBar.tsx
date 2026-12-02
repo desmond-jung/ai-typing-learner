@@ -3,9 +3,7 @@ import { TIME_OPTIONS, WORD_OPTIONS, type CaretStyle, type Mode, type TestConfig
 
 interface Props {
   config: TestConfig;
-  drill: string[] | null;
   onChange: (c: TestConfig) => void;
-  onClearDrill: () => void;
 }
 
 const blurAfter = (fn: () => void) => (e: React.MouseEvent<HTMLButtonElement>) => {
@@ -46,7 +44,7 @@ function CustomTextDialog({ initial, onSave, onClose }: { initial: string; onSav
   );
 }
 
-export function ConfigBar({ config, drill, onChange, onClearDrill }: Props) {
+export function ConfigBar({ config, onChange }: Props) {
   const [editing, setEditing] = useState(false);
   const set = (patch: Partial<TestConfig>) => onChange({ ...config, ...patch });
   const custom = config.mode === 'custom';
@@ -89,11 +87,6 @@ export function ConfigBar({ config, drill, onChange, onClearDrill }: Props) {
           ] as [CaretStyle, string, string][]
         ).map(([style, glyph, title]) => opt(config.caret === style, <span className="caret-glyph">{glyph}</span>, () => set({ caret: style }), title))}
       </div>
-      {drill && (
-        <button className="chip drill-chip" onClick={blurAfter(onClearDrill)} title="Stop drilling">
-          drill: {drill.join(' ')} ✕
-        </button>
-      )}
       {editing && (
         <CustomTextDialog
           initial={config.customText}
