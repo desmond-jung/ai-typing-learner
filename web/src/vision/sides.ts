@@ -1,9 +1,9 @@
-import type { HandSide } from './formTracker';
+import type { Hand } from '../typing/fingerMap';
 
 /** Assigns Left/Right by on-screen position (robust to mirroring and camera placement). */
-export function assignSides(wristXs: number[], mirror: boolean, swap: boolean): HandSide[] {
+export function assignSides(wristXs: number[], mirror: boolean, swap: boolean): Hand[] {
   const disp = wristXs.map((x) => (mirror ? 1 - x : x));
-  let sides: HandSide[];
+  let sides: Hand[];
   if (disp.length === 1) {
     sides = [disp[0] < 0.5 ? 'Left' : 'Right'];
   } else {

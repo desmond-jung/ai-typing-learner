@@ -54,9 +54,9 @@ export function fingerLabel(f: FingerId, short = false): string {
 /** Categorical colour per finger type (same hue on both hands; labels carry the hand). */
 export const FINGER_COLORS: Record<FingerName, string> = {
   index: '#338ced',
-  middle: '#d28e05',
-  ring: '#00a888',
+  middle: '#f2a600',
+  ring: '#00b894',
   pinky: '#9887ef',
-  thumb: '#9c9c9c',
+  thumb: '#b3aaa0',
 };
 export const fingerColor = (f: FingerId) => FINGER_COLORS[f.split(':')[1] as FingerName];

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { analyze, type Analysis } from './analysis/analyze';
 import { buildPlan, drillText, evaluateDrill, loadProgress, measureDrill, recordAttempt, type Drill, type ProgressMap } from './analysis/practice';
 import { PracticeBanner, PracticeResult } from './components/Practice';
@@ -12,20 +12,41 @@ import { useHandTracking, type TrackingOptions } from './vision/useHandTracking'
 import { attributeFinger, MIN_CONFIDENCE } from './vision/fingerAttribution';
 import { expectedFingers } from './typing/fingerMap';
 import { useClipRecorder, type Clip } from './vision/useClipRecorder';
-import { buildCalibration, CAL_SEQUENCE, handsVisibleAt, type CalibrationResult, type CalSample, type Calibration } from './vision/calibration';
-import { CalibrationPanel } from './components/CalibrationPanel';
+import { buildCalibration, CAL_SEQUENCE, handsVisibleAt, learnOffset, shouldSwapHands, type CalibrationResult, type CalSample, type Calibration } from './vision/calibration';
+import { CalibrationModal } from './components/CalibrationModal';
+import { KeyboardFinder } from './components/KeyboardFinder';
+import { behindHands, grayOf, takeLook, type Look } from './vision/drift';
+import { useDriftCheck } from './vision/useDriftCheck';
+import { plausible } from './vision/detectKeyboard';
+import type { KeyboardMap } from './vision/keyboardMap';
+import { AccountButton, SignInDialog } from './components/Account';
+import { Profile } from './components/Profile';
+import { forgetGoogle } from './profile/google';
+import { compareWithGoals } from './profile/goalTips';
+import { addTest, DEFAULT_GOALS, loadAccount, loadDeviceName, loadGoals, loadHistory, saveAccount, saveGoals, signIn, signOut, toRecord, type Account, type Goals } from './profile/store';
+import { CameraAsk, CameraPrompt } from './components/CameraPrompt';
+import { averageConfidence, currentEnvironment, handCoverage } from './vision/quality';
 import type { HandFrame } from './vision/fingerAttribution';
 
 const OPTIONS_KEY = 'atl.trackingOptions';
 const CONFIG_KEY = 'atl.testConfig';
 const CALIBRATION_KEY = 'atl.fingerCalibration';
+const PLAIN_VIEW_KEY = 'atl.plainView';
+/** Once calibrated, the camera view starts without drawings on it; the checkboxes bring them back. */
+const PLAIN_VIEW = { showOverlay: false, showKeyMap: false };
+
+/** Average miss, in key widths, above which a calibration is worth redoing. */
+const ROUGH_FIT = 0.7;
+const PROFILE_HASH = '#profile';
 const deviceKey = (o: TrackingOptions) => o.deviceId ?? 'default';
 
 /** A saved calibration only applies to the camera it was made with. */
 function loadCalibration(o: TrackingOptions): Calibration | null {
   try {
     const saved = JSON.parse(localStorage.getItem(CALIBRATION_KEY) ?? 'null');
-    return saved && saved.device === deviceKey(o) ? saved.calibration : null;
+    if (!saved || saved.device !== deviceKey(o)) return null;
+    const { map } = saved.calibration as Calibration;
+    return map.offset && !plausible(map.h, map.aspect, 1) ? null : saved.calibration; // an impossible fit saved by an earlier version
   } catch {
     return null;
   }
@@ -58,10 +79,34 @@ function buildPlanMemo(a: Analysis): Drill[] {
 const textKey = (c: TestConfig) => [c.mode, c.time, c.words, c.punctuation, c.numbers, c.customText].join('|');
 
 export default function App() {
-  const [options, setOptions] = useState<TrackingOptions>(() =>
-    load(OPTIONS_KEY, { deviceId: null, mirror: true, swapHands: false, showOverlay: true, showKeyMap: true }),
-  );
-  const tracking = useHandTracking(options);
+  const [options, setOptions] = useState<TrackingOptions>(() => {
+    const o = load(OPTIONS_KEY, { deviceId: null, mirror: true, swapHands: false, showOverlay: true, showKeyMap: true, firstPerson: true });
+    if (!loadCalibration(o) || localStorage.getItem(PLAIN_VIEW_KEY)) return o;
+    save(PLAIN_VIEW_KEY, 1); // calibrated before the plain picture became the default: switch over once
+    return { ...o, ...PLAIN_VIEW };
+  });
+  // Every visit starts by asking about the camera. This is the app's own popup, because
+  // browsers only show theirs once per site and then remember the answer.
+  const [env] = useState(currentEnvironment);
+  const [camera, setCamera] = useState<'ask' | 'on' | 'off'>(env === 'unsupported' ? 'off' : 'ask');
+  const [retrying, setRetrying] = useState(false);
+  const cameraEnabled = camera === 'on';
+  const tracking = useHandTracking(options, cameraEnabled && !retrying, camera === 'ask');
+  const cameraReady = tracking.ready;
+  const enableCamera = useCallback(() => {
+    setCamera('on');
+    if (tracking.problem === null) return;
+    if (tracking.problem === 'not-found') setOptions((o) => ({ ...o, deviceId: null })); // the chosen camera is gone
+    setRetrying(true);
+    window.setTimeout(() => setRetrying(false), 80);
+  }, [tracking.problem]);
+  const [toast, setToast] = useState<{ msg: string; id: number } | null>(null);
+  const showToast = useCallback((msg: string) => setToast({ msg, id: Date.now() }), []);
+  useEffect(() => {
+    if (!toast) return;
+    const id = window.setTimeout(() => setToast(null), 4500);
+    return () => clearTimeout(id);
+  }, [toast]);
   const optsRef = useRef(options);
   optsRef.current = options;
   const [config, setConfig] = useState<TestConfig>(() => load(CONFIG_KEY, DEFAULT_CONFIG));
@@ -82,35 +127,94 @@ export default function App() {
   const [cal, setCal] = useState<{ index: number; samples: CalSample[]; note: string | null; result: CalibrationResult | null } | null>(null);
   const calRef = useRef(cal);
   calRef.current = cal;
+  // Calibrating normally means finding the keyboard in the camera picture;
+  // pressing keys one by one (`cal`) is the backup.
+  const [finding, setFinding] = useState(false);
+  const findingRef = useRef(finding);
+  findingRef.current = finding;
+  const saveCalibration = useCallback((c: Calibration) => {
+    setCalibration(c);
+    save(CALIBRATION_KEY, { device: deviceKey(optsRef.current), calibration: c });
+  }, []);
+  const findKeyboard = useCallback(() => {
+    if (!cameraReady) enableCamera();
+    setTest((t) => (t.startedAt !== null && t.finishedAt === null ? newTest(t.words, t.timeLimitS) : t));
+    setFinding(true);
+  }, [cameraReady, enableCamera]);
+  const keyboardFound = useCallback(
+    (map: KeyboardMap, still: HTMLCanvasElement, hands: HandFrame | undefined) => {
+      setFinding(false);
+      const { gray, w, h } = grayOf(still, map.aspect);
+      saveCalibration({ map, keys: 0, createdAt: Date.now(), look: takeLook(gray, w, h, map, behindHands(hands, map)) });
+      const swap = shouldSwapHands(map, optsRef.current.mirror);
+      setOptions((o) => ({ ...o, ...PLAIN_VIEW, swapHands: swap }));
+      save(PLAIN_VIEW_KEY, 1);
+      showToast("Calibrated. Start typing whenever you're ready.");
+    },
+    [saveCalibration, showToast],
+  );
   const startCalibration = useCallback(() => {
+    setFinding(false);
+    setTest((t) => (t.startedAt !== null && t.finishedAt === null ? newTest(t.words, t.timeLimitS) : t)); // don't leave a test running behind the modal
     tracking.recorderRef.current.start();
     setCal({ index: 0, samples: [], note: null, result: null });
+  }, [tracking.recorderRef]);
+  const closeCalibration = useCallback(() => {
+    tracking.recorderRef.current.stop();
+    setCal(null);
   }, [tracking.recorderRef]);
   useEffect(() => save(CONFIG_KEY, config), [config]);
 
   const finished = test.finishedAt !== null;
   const started = test.startedAt !== null;
 
+  // Notice when the camera or keyboard has moved since calibrating. Not while typing.
+  const keepLook = useCallback((look: Look) => {
+    const c = calibrationRef.current;
+    if (c) saveCalibration({ ...c, look });
+  }, [saveCalibration]);
+  const drift = useDriftCheck({
+    calibration,
+    active: cameraReady && tracking.lighting !== 'dark' && !finding && !cal && (!started || finished),
+    videoRef: tracking.videoRef,
+    recorderRef: tracking.recorderRef,
+    onLook: keepLook,
+  });
+  const [skipCal, setSkipCal] = useState(false); // "Not now", until the next visit
+  const calibrated = !!calibration && drift.need !== 'moved';
+
   // Record hand landmarks for the whole test so the analysis can work out
   // which finger pressed each key. Analysis runs once, when the test ends.
   const recorder = tracking.recorderRef.current;
   if (import.meta.env.DEV) (window as unknown as { __atl: unknown }).__atl = { recorder }; // dev-only test hook
-  const [result, setResult] = useState<{ test: TestState; a: Analysis; frames: HandFrame[] } | null>(null);
+  const [result, setResult] = useState<{ test: TestState; a: Analysis; frames: HandFrame[]; calibrated: boolean } | null>(null);
   useEffect(() => {
     if (started && !finished) recorder.start();
   }, [started, finished, recorder]);
   useLayoutEffect(() => {
     if (!finished) return;
     const frames = recorder.stop();
-    setResult({ test, a: analyze(test, frames, tracking.aspectRef.current, calibrationRef.current?.map ?? null), frames });
+    const aspect = tracking.aspectRef.current;
+    const known = calibrated ? calibrationRef.current : null; // a map that no longer fits is worse than none
+    const map = known ? learnOffset(known.map, test.keystrokes, frames, aspect) : null;
+    if (known && map && map !== known.map) saveCalibration({ ...known, map });
+    setResult({ test, a: analyze(test, frames, aspect, map), frames, calibrated: !!map });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [finished]);
   const analysis = finished && result?.test === test ? result.a : null;
+  // How well the camera saw the hands during the test (shown with the finger results).
+  const vision =
+    analysis && result && cameraEnabled && result.test.startedAt !== null
+      ? (() => {
+          const during = result.frames.filter((f) => f.t >= result.test.startedAt!);
+          return during.length ? { confidence: averageConfidence(during), coverage: handCoverage(during) } : null;
+        })()
+      : null;
   const downloadData = useCallback(() => {
     if (!result) return;
     const data = {
       app: 'ai-typing-learner', version: 1, aspect: tracking.aspectRef.current, swapHands: optsRef.current.swapHands,
-      calibration: calibrationRef.current,
+      calibration: calibrationRef.current && { ...calibrationRef.current, look: undefined }, // positions only, no picture
       words: result.test.words,
       keystrokes: result.test.keystrokes.map(({ t, kind, word, pos, expected, typed, correct }) => ({ t, kind, word, pos, expected, typed, correct })),
       frames: result.frames,
@@ -122,6 +226,66 @@ export default function App() {
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }, [result, tracking.aspectRef]);
+
+  // Who's signed in, their goals and past tests (all kept in this browser for now).
+  const [account, setAccount] = useState<Account | null>(loadAccount);
+  const [goals, setGoals] = useState<Goals>(() => (account ? loadGoals(account.id) : DEFAULT_GOALS));
+  const [signingIn, setSigningIn] = useState(false);
+  const signingInRef = useRef(signingIn);
+  signingInRef.current = signingIn;
+  const [page, setPage] = useState<'test' | 'profile'>(() => (location.hash === PROFILE_HASH && loadAccount() ? 'profile' : 'test'));
+  const pageRef = useRef(page);
+  pageRef.current = page;
+  const accountRef = useRef(account);
+  accountRef.current = account;
+  const dropRunningTest = useCallback(() => setTest((t) => (t.startedAt !== null && t.finishedAt === null ? newTest(t.words, t.timeLimitS) : t)), []);
+  const wantsGoals = useRef(false); // signing in from "Set a goal" carries on to the goals
+  const askSignIn = useCallback((forGoals = false) => {
+    wantsGoals.current = forGoals;
+    dropRunningTest();
+    setSigningIn(true);
+  }, [dropRunningTest]);
+  const go = useCallback((to: 'test' | 'profile') => {
+    if (to === 'profile') dropRunningTest();
+    setPage(to);
+    window.scrollTo({ top: 0 });
+  }, [dropRunningTest]);
+  const past = useMemo(() => (page === 'profile' && account ? loadHistory(account.id) : []), [page, account?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const open = useCallback((to: 'test' | 'profile') => {
+    const url = to === 'profile' ? PROFILE_HASH : location.pathname + location.search;
+    if ((location.hash === PROFILE_HASH) !== (to === 'profile')) history.pushState(null, '', url);
+    go(to);
+  }, [go]);
+  useEffect(() => {
+    const onPop = () => go(location.hash === PROFILE_HASH && accountRef.current ? 'profile' : 'test'); // browser back and forward
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, [go]);
+  const enter = (a: Account) => {
+    const known = a.kind === 'device' ? loadDeviceName() : null;
+    const me = known ? { ...a, name: known } : a;
+    signIn(me);
+    setAccount(me);
+    setGoals(loadGoals(me.id));
+    setSigningIn(false);
+    if (wantsGoals.current) open('profile');
+    else goHome();
+  };
+  const leave = () => {
+    signOut();
+    forgetGoogle();
+    setAccount(null);
+    setGoals(DEFAULT_GOALS);
+    open('test');
+  };
+  const goalsFor = analysis && account ? compareWithGoals(analysis, test, goals, !!result?.calibrated) : null;
+  const setGoalsFromResults = () => (account ? open('profile') : askSignIn(true));
+  // Keep every finished test (not practice drills) for the profile page.
+  useEffect(() => {
+    if (!result || practiceRef.current || result.a.strokes < 10) return;
+    addTest(accountRef.current?.id ?? null, toRecord(result.a, describe(config, null), result.calibrated));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [result]);
 
   // Practice: drills built from a finished test, typed as ordinary tests, each
   // measured on just its targets and compared with the test it came from.
@@ -154,37 +318,69 @@ export default function App() {
 
   // Record the camera view during each test so mistakes can be replayed.
   // A fresh recording starts whenever a new (untouched) test is on screen.
-  const clips = useClipRecorder(tracking.canvasRef);
+  const clips = useClipRecorder(tracking.replayCanvasRef);
   const [clip, setClip] = useState<{ test: TestState; clip: Clip | null } | null>(null);
   const fresh = test.keystrokes.length === 0 && !finished;
   const cameraOn = tracking.status === 'running';
   useEffect(() => {
     if (!fresh || !cameraOn) return;
-    const begin = window.setTimeout(clips.start, 300); // let the canvas size itself first
-    // Don't let an idle, untouched test grow a long recording.
-    const trim = window.setInterval(() => clips.ageMs() > 45000 && clips.start(), 15000);
-    return () => {
-      clearTimeout(begin);
-      clearInterval(trim);
-    };
+    clips.start();
+    // Retry until the camera canvas is ready (ageMs is Infinity while nothing is
+    // recording), and don't let an idle, untouched test grow a long recording.
+    const keep = window.setInterval(() => clips.ageMs() > 45000 && clips.start(), 200);
+    return () => clearInterval(keep);
   }, [fresh, cameraOn, test.words, clips]);
   useEffect(() => {
     if (!finished) return;
     let cancelled = false;
-    clips.finish().then((c) => {
-      if (cancelled) return c && URL.revokeObjectURL(c.url);
-      setClip((prev) => {
-        if (prev?.clip) URL.revokeObjectURL(prev.clip.url);
-        return { test, clip: c };
+    // Keep recording a moment longer, so the last key press is in the clip too.
+    const id = window.setTimeout(() => {
+      clips.finish().then((c) => {
+        if (cancelled) return c && URL.revokeObjectURL(c.url);
+        setClip((prev) => {
+          if (prev?.clip) URL.revokeObjectURL(prev.clip.url);
+          return { test, clip: c };
+        });
       });
-    });
+    }, 600);
     return () => {
       cancelled = true;
+      clearTimeout(id);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [finished]);
 
   const startNew = useCallback((c: TestConfig) => setTest(buildTest(c, null)), []);
+
+  /** The title is a home link: leave results or practice for a fresh typing test. */
+  const goHome = useCallback(() => {
+    if (calRef.current) closeCalibration();
+    setFinding(false);
+    setPractice(null);
+    startNew(config);
+    open('test');
+  }, [closeCalibration, startNew, config, open]);
+
+  const statusRef = useRef(tracking.status);
+  statusRef.current = tracking.status;
+  // Switching away mid-test (another window or tab) would distort the timing,
+  // so the test restarts and says why.
+  useEffect(() => {
+    const interrupt = () => {
+      const t = testRef.current;
+      if (t.startedAt === null || t.finishedAt !== null || calRef.current || findingRef.current) return;
+      if (statusRef.current === 'starting-camera') return; // answering the camera prompt takes focus too
+      setTest(newTest(t.words, t.timeLimitS));
+      showToast('Test restarted because the window lost focus.');
+    };
+    const onVisibility = () => document.hidden && interrupt();
+    window.addEventListener('blur', interrupt);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('blur', interrupt);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [showToast]);
   const repeat = useCallback(() => setTest((t) => newTest(t.words, t.timeLimitS)), []);
   // In practice, Esc restarts the drill with fresh text and Tab moves to the next one.
   const nextDrill = useCallback(() => {
@@ -230,20 +426,22 @@ export default function App() {
       const target = e.target as HTMLElement;
       if (['SELECT', 'INPUT', 'TEXTAREA'].includes(target.tagName)) return;
 
+      if (signingInRef.current) {
+        if (e.key === 'Escape') setSigningIn(false);
+        return;
+      }
+      if (findingRef.current) {
+        if (e.key === 'Escape') setFinding(false);
+        return; // its buttons work normally; nothing reaches the typing test
+      }
+
       // Calibration mode: keys go to the calibration prompts, not the test.
       const c = calRef.current;
       if (c) {
+        if (e.ctrlKey || e.metaKey || e.altKey || /^F\d/.test(e.key)) return; // leave browser shortcuts alone
         e.preventDefault();
-        if (c.result) {
-          if (e.key === 'Enter' || e.key === 'Escape') setCal(null);
-          else if (e.key.toLowerCase() === 'r') startCalibration();
-          return;
-        }
-        if (e.key === 'Escape') {
-          tracking.recorderRef.current.stop();
-          setCal(null);
-          return;
-        }
+        if (e.key === 'Escape' || (c.result && e.key === 'Enter')) return closeCalibration();
+        if (c.result) return;
         const want = CAL_SEQUENCE[c.index];
         if (e.key.toLowerCase() !== want) {
           if (e.key.length === 1) setCal({ ...c, note: `That was "${e.key}". Press "${want}".` });
@@ -264,14 +462,21 @@ export default function App() {
           }
           const res = buildCalibration(samples, tracking.recorderRef.current.stop(), tracking.aspectRef.current);
           if (res.calibration) {
-            setCalibration(res.calibration);
-            save(CALIBRATION_KEY, { device: deviceKey(optsRef.current), calibration: res.calibration });
+            saveCalibration(res.calibration);
+            setOptions((o) => ({ ...o, ...PLAIN_VIEW }));
+            save(PLAIN_VIEW_KEY, 1);
           }
           if (res.swapped) setOptions((o) => ({ ...o, swapHands: !o.swapHands }));
-          setCal({ ...cur, samples, note: null, result: res });
+          // A good fit closes the modal; anything else stays up and says why.
+          if (res.errorKeys !== null && res.errorKeys < ROUGH_FIT) {
+            setCal(null);
+            showToast(`Calibrated.${res.swapped ? ' Your left and right hands were swapped, so I fixed that too.' : ''} Start typing whenever you're ready.`);
+          } else setCal({ ...cur, samples, note: null, result: res });
         }, 200);
         return;
       }
+
+      if (pageRef.current === 'profile') return; // an ordinary page: keys do what they normally do
 
       if (e.key === 'Tab') {
         e.preventDefault();
@@ -297,8 +502,7 @@ export default function App() {
       // The event's own timestamp is closest to the physical key press, which
       // matters for lining keystrokes up with camera frames.
       const t = e.timeStamp || performance.now();
-      const form = tracking.snapshotRef.current;
-      setTest((s) => applyKey(s, key, t, form));
+      setTest((s) => applyKey(s, key, t));
 
       // Live feedback: shortly after the press, flash the finger that pressed it.
       if (key.length === 1 && expectedFingers(key).length) {
@@ -312,21 +516,56 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [startNew, repeat, nextDrill, startDrill, startCalibration, config, tracking.snapshotRef, tracking.recorderRef, tracking.aspectRef, tracking.flashFinger]);
+  }, [saveCalibration, startNew, repeat, nextDrill, startDrill, closeCalibration, showToast, config, tracking.recorderRef, tracking.aspectRef, tracking.flashFinger]);
 
   return (
-    <div className={`app ${analysis && !cal ? '' : 'split'} ${focus && !cal ? 'focus' : ''}`}>
+    <div className={`app ${analysis || page === 'profile' ? '' : 'stage'} ${focus ? 'focus' : ''} ${cameraReady ? 'has-camera' : ''}`}>
       <header className="topbar">
         <h1 className="focus-hide">
-          AI Typing Learner <span className="tag">local · camera never leaves your device</span>
+          <a
+            href="/"
+            title="Back to the typing test"
+            onClick={(e) => {
+              if (e.ctrlKey || e.metaKey || e.shiftKey) return; // open in a new tab as usual
+              e.preventDefault();
+              e.currentTarget.blur();
+              goHome();
+            }}
+          >
+            <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden>
+              <rect width="26" height="26" rx="8" fill="#e8622c" />
+              <path d="M8 17.5h10" stroke="#fff" strokeWidth="2.4" strokeLinecap="round" />
+              <path d="M13 7.5v6" stroke="#fff" strokeWidth="2.4" strokeLinecap="round" />
+            </svg>
+            AI Typing Learner
+          </a>
         </h1>
-        <ConfigBar config={config} onChange={changeConfig} />
+        {page === 'test' && <ConfigBar config={config} onChange={changeConfig} />}
+        <div className="topbar-tools focus-hide">
+          <AccountButton account={account} current={page === 'profile'} onSignIn={() => askSignIn()} onProfile={() => open('profile')} />
+        </div>
       </header>
 
       <main className="layout">
         <div className="main-col">
-          {cal ? (
-            <CalibrationPanel index={cal.index} note={cal.note} result={cal.result} />
+          {page === 'profile' && account ? (
+            <Profile
+              key={account.id}
+              account={account}
+              goals={goals}
+              history={past}
+              onGoals={(g) => {
+                setGoals(g);
+                saveGoals(account.id, g);
+              }}
+              onRename={(name) => {
+                const me = { ...account, name };
+                setAccount(me);
+                saveAccount(me);
+              }}
+              onSignOut={leave}
+              onBack={goHome}
+            />
           ) : analysis && practice && drillRound ? (
             <PracticeResult
               drill={drillRound.drill}
@@ -340,34 +579,81 @@ export default function App() {
               onNext={practice.idx + 1 < practice.plan.length ? nextDrill : null}
               onExit={exitPractice}
             >
-              <Results a={analysis} label={`practice · ${drillRound.drill.title}`} clip={clip?.test === test ? clip.clip : null} startedAt={test.startedAt ?? 0} calibrated={!!calibration} onDownloadData={downloadData} />
+              <Results a={analysis} label={`practice · ${drillRound.drill.title}`} clip={clip?.test === test ? clip.clip : null} frames={result?.frames ?? []} startedAt={test.startedAt ?? 0} calibrated={calibrated} onCalibrate={findKeyboard} onDownloadData={downloadData} cameraOff={!cameraReady} onEnableCamera={enableCamera} vision={vision} />
             </PracticeResult>
           ) : analysis ? (
             <Results
               a={analysis}
               label={describe(config, null)}
-              clip={clip?.test === test ? clip.clip : null}
+              clip={clip?.test === test ? clip.clip : null} frames={result?.frames ?? []}
               startedAt={test.startedAt ?? 0}
               plan={plan ?? []}
               progress={progress}
               onPractice={(idx) => plan && startDrill({ plan, idx, source: { test, a: analysis } })}
-              calibrated={!!calibration}
+              calibrated={calibrated}
+              onCalibrate={findKeyboard}
+              goals={goalsFor}
+              onSetGoals={setGoalsFromResults}
               onDownloadData={downloadData}
+              cameraOff={!cameraReady}
+              onEnableCamera={enableCamera}
+              vision={vision}
             />
           ) : (
             <div className="test-col">
+              {!practice && (
+                <div className="intro focus-hide" aria-hidden={cameraReady}>
+                  <h2>Become the fastest typist you know</h2>
+                </div>
+              )}
               {practice && (
                 <PracticeBanner drill={practice.plan[practice.idx]} index={practice.idx} total={practice.plan.length} onExit={exitPractice} />
               )}
-              <TypingTest state={test} readings={tracking.readings} caretStyle={config.caret} />
+              <TypingTest state={test} caretStyle={config.caret} />
+              {!cameraReady && camera !== 'ask' && <CameraPrompt env={env} status={tracking.status} error={tracking.error} onEnable={enableCamera} onCalibrate={findKeyboard} />}
             </div>
           )}
         </div>
-        {/* Hidden (not unmounted) on the results screen so tracking keeps running for the next test. */}
-        <div className={analysis && !cal ? 'camera-hidden' : 'camera-slot'}>
-          <CameraPanel tracking={tracking} options={options} onOptions={setOptions} calibrated={!!calibration} onCalibrate={startCalibration} />
+        {/* Always mounted: the camera starts behind the scenes and slides in once it has a
+            picture, and tracking keeps running off-screen while results are showing. */}
+        <div className={analysis || page === 'profile' ? 'camera-hidden' : 'camera-slot'}>
+          <div className="camera-clip">
+            <CameraPanel tracking={tracking} options={options} onOptions={setOptions} calibrated={!!calibration} onDisable={() => setCamera('off')}
+              need={drift.need === 'never' && skipCal ? null : drift.need} onCalibrate={findKeyboard} onDismissNeed={drift.need === 'never' ? () => setSkipCal(true) : drift.accept} />
+          </div>
         </div>
       </main>
+      {camera === 'ask' && page === 'test' && !signingIn && <CameraAsk onAllow={enableCamera} onDecline={() => setCamera('off')} />}
+      {signingIn && <SignInDialog onAccount={enter} onClose={() => setSigningIn(false)} />}
+      {finding && (
+        <KeyboardFinder
+          videoRef={tracking.videoRef}
+          mirror={options.mirror}
+          firstPerson={options.firstPerson}
+          recorderRef={tracking.recorderRef}
+          known={calibration?.map ?? null}
+          cameraReady={cameraReady}
+          cameraError={env === 'unsupported' ? "This browser can't use a camera." : tracking.status === 'error' ? tracking.error : null}
+          onFound={keyboardFound}
+          onPressKeys={startCalibration}
+          onClose={() => setFinding(false)}
+        />
+      )}
+      {cal && (
+        <CalibrationModal
+          index={cal.index}
+          note={cal.note}
+          result={cal.result}
+          visible={{ Left: tracking.hands.includes('Left'), Right: tracking.hands.includes('Right') }}
+          onClose={closeCalibration}
+          onRestart={startCalibration}
+        />
+      )}
+      {toast && (
+        <div className="toast" role="status" key={toast.id}>
+          {toast.msg}
+        </div>
+      )}
     </div>
   );
 }

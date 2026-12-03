@@ -98,7 +98,7 @@ describe('finger analysis', () => {
       ['b', 'Right:index', 1800],
     ];
     let s = newTest(['fab']);
-    for (const [k, , t] of plan) s = applyKey(s, k, t, null);
+    for (const [k, , t] of plan) s = applyKey(s, k, t);
     const frames = framesFor(plan.map(([, finger, t]) => ({ t, finger })), 500, 2200);
     const f = analyze(s, frames, 1).fingers!;
     expect(f.attributed).toBe(3);

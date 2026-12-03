@@ -1,4 +1,4 @@
-// Word-based typing test state machine. Pure: (state, key, time, form) -> state.
+// Word-based typing test state machine. Pure: (state, key, time) -> state.
 //
 // Behaviour:
 // - Letters are typed into the current word. Letters past the end of the word
@@ -13,8 +13,6 @@
 //   typed (right or wrong), or space is pressed on the last word. Timed tests
 //   finish when the time runs out.
 
-import type { FormSnapshot } from '../vision/formTracker';
-
 export const MAX_EXTRA = 12;
 
 export interface Keystroke {
@@ -27,7 +25,6 @@ export interface Keystroke {
   expected: string;
   typed: string;
   correct: boolean;
-  form: FormSnapshot | null;
 }
 
 export interface TestState {
@@ -59,7 +56,7 @@ export function finishTimed(s: TestState): TestState {
 
 export const appendWords = (s: TestState, more: string[]): TestState => ({ ...s, words: [...s.words, ...more] });
 
-export function applyKey(state: TestState, key: string, t: number, form: FormSnapshot | null): TestState {
+export function applyKey(state: TestState, key: string, t: number): TestState {
   if (state.finishedAt !== null) return state;
   if (state.timeLimitS !== null && state.startedAt !== null && t - state.startedAt >= state.timeLimitS * 1000) {
     return finishTimed(state);
@@ -79,7 +76,7 @@ export function applyKey(state: TestState, key: string, t: number, form: FormSna
     if (typed.length === 0) return state;
     const k: Keystroke = {
       t, kind: 'space', word: cur, pos: typed.length, expected: ' ', typed: ' ',
-      correct: typed.length >= target.length, form,
+      correct: typed.length >= target.length,
     };
     if (cur === state.words.length - 1) return withInput(state.input, k, { finishedAt: t });
     return withInput([...state.input, ''], k);
@@ -91,12 +88,12 @@ export function applyKey(state: TestState, key: string, t: number, form: FormSna
       const input = [...state.input];
       input[cur] = key === 'Backspace' ? typed.slice(0, -1) : '';
       const pos = key === 'Backspace' ? typed.length - 1 : -1;
-      return withInput(input, { t, kind: 'backspace', word: cur, pos, expected: target[pos] ?? '', typed: '', correct: true, form });
+      return withInput(input, { t, kind: 'backspace', word: cur, pos, expected: target[pos] ?? '', typed: '', correct: true });
     }
     if (!prevEditable) return state;
     const input = state.input.slice(0, -1);
     if (key === 'DeleteWord') input[cur - 1] = '';
-    return withInput(input, { t, kind: 'backspace', word: cur - 1, pos: -1, expected: '', typed: '', correct: true, form });
+    return withInput(input, { t, kind: 'backspace', word: cur - 1, pos: -1, expected: '', typed: '', correct: true });
   }
 
   if (key.length !== 1) return state;
@@ -108,7 +105,7 @@ export function applyKey(state: TestState, key: string, t: number, form: FormSna
   const done = cur === state.words.length - 1 && input[cur].length >= target.length;
   return withInput(
     input,
-    { t, kind: 'char', word: cur, pos, expected, typed: key, correct: key === expected, form },
+    { t, kind: 'char', word: cur, pos, expected, typed: key, correct: key === expected },
     { startedAt: state.startedAt ?? t, finishedAt: done ? t : null },
   );
 }

@@ -3,14 +3,14 @@ import type { TimelinePoint } from '../analysis/analyze';
 
 const H = 230;
 const M = { top: 14, right: 16, bottom: 30, left: 40 };
-const COLORS = { wpm: '#338ced', raw: '#9c9c9c', error: '#dc3c3d', bent: 'rgba(231, 102, 36, 0.22)' };
+const COLORS = { wpm: '#2470d6', raw: '#b3aaa0', error: '#cf2f45' };
 
 function niceMax(v: number) {
   const step = v > 150 ? 50 : v > 60 ? 20 : 10;
   return Math.max(step, Math.ceil(v / step) * step);
 }
 
-export function TimelineChart({ points, tracked }: { points: TimelinePoint[]; tracked: boolean }) {
+export function TimelineChart({ points }: { points: TimelinePoint[] }) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(600);
   const [hover, setHover] = useState<number | null>(null);
@@ -35,7 +35,6 @@ export function TimelineChart({ points, tracked }: { points: TimelinePoint[]; tr
   const xStep = maxS > 60 ? 15 : maxS > 20 ? 5 : maxS > 8 ? 2 : 1;
   const xTicks: number[] = [];
   for (let s = 0; s <= maxS + 1e-9; s += xStep) xTicks.push(s);
-  const bentSeconds = points.filter((p) => p.bent !== null && p.bent >= 0.5);
   const hp = hover !== null ? points[hover] : null;
 
   return (
@@ -46,14 +45,10 @@ export function TimelineChart({ points, tracked }: { points: TimelinePoint[]; tr
           <span className="lg"><i style={{ background: COLORS.wpm }} />wpm</span>
           <span className="lg"><i className="thin" style={{ background: COLORS.raw }} />raw</span>
           <span className="lg"><span className="x-mark">✕</span>errors</span>
-          {tracked && <span className="lg"><i className="band" style={{ background: COLORS.bent }} />wrist bent</span>}
         </div>
       </div>
       <div className="chart-wrap" ref={wrapRef}>
-        <svg width={width} height={H} role="img" aria-label="Words per minute over the test, with errors and wrist posture">
-          {bentSeconds.map((p) => (
-            <rect key={p.s} x={x(Math.max(0, Math.ceil(p.s) - 1))} y={M.top} width={x(p.s) - x(Math.max(0, Math.ceil(p.s) - 1))} height={ih} fill={COLORS.bent} />
-          ))}
+        <svg width={width} height={H} role="img" aria-label="Words per minute over the test, with errors">
           {yTicks.map((t) => (
             <g key={t}>
               <line x1={M.left} x2={width - M.right} y1={y(t)} y2={y(t)} className="grid" />
@@ -93,7 +88,6 @@ export function TimelineChart({ points, tracked }: { points: TimelinePoint[]; tr
             <div className="tip-title">{hp.s.toFixed(hp.s % 1 ? 1 : 0)}s</div>
             <div>{Math.round(hp.wpm)} wpm · {Math.round(hp.raw)} raw</div>
             <div>{hp.errors} error{hp.errors === 1 ? '' : 's'}</div>
-            {hp.bent !== null && <div>wrist bent {Math.round(hp.bent * 100)}% of keys</div>}
           </div>
         )}
       </div>

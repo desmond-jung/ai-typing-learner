@@ -9,7 +9,7 @@ function typeWith(text: string, gapFor: (prev: string, cur: string) => number, k
   let t = 1000;
   keys.forEach((k, i) => {
     if (i > 0) t += gapFor(keys[i - 1], k);
-    s = applyKey(s, k, t, null);
+    s = applyKey(s, k, t);
   });
   return s;
 }

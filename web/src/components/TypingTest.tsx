@@ -1,11 +1,9 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { CaretStyle } from '../typing/config';
 import { currentWord, liveStats, type TestState } from '../typing/test';
-import type { HandReading } from '../vision/formTracker';
 
 interface Props {
   state: TestState;
-  readings: HandReading[];
   caretStyle: CaretStyle;
 }
 
@@ -37,7 +35,7 @@ const Word = memo(function Word({ word, typed, index, status }: { word: string; 
   return <span className={`word ${status === 'done' && typed !== word ? 'error' : ''}`}>{letters}</span>;
 });
 
-export function TypingTest({ state, readings, caretStyle }: Props) {
+export function TypingTest({ state, caretStyle }: Props) {
   const [now, setNow] = useState(performance.now());
   useEffect(() => {
     if (state.startedAt === null || state.finishedAt !== null) return;
@@ -47,11 +45,6 @@ export function TypingTest({ state, readings, caretStyle }: Props) {
 
   const stats = liveStats(state, now);
   const cur = currentWord(state);
-  const alerts = readings.flatMap((r) => [
-    ...(r.wristBent ? [`${r.side} wrist bent`] : []),
-    ...(r.highLift ? [`${r.side} fingers lifting`] : []),
-  ]);
-
   // ---- Smooth caret + line scrolling --------------------------------------
   // The caret is moved with a critically damped spring on requestAnimationFrame,
   // writing the transform directly (no React re-render). The spring keeps its
@@ -174,13 +167,6 @@ export function TypingTest({ state, readings, caretStyle }: Props) {
         </span>
         <span className="secondary-stat">
           <strong>{Math.round(stats.accuracy)}%</strong> acc
-        </span>
-        <span className="form-alerts" aria-live="polite">
-          {alerts.map((a) => (
-            <span key={a} className="chip bad">
-              ✕ {a}
-            </span>
-          ))}
         </span>
       </div>
 

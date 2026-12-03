@@ -1,6 +1,5 @@
 // Post-test analysis: per-key speed and misses, slow transitions, per-word
-// letter timing, a per-second timeline, and how form (wrist bent) lines up
-// with errors and speed.
+// letter timing, a per-second timeline, and which finger pressed each key.
 //
 // Timing model: the "time to press" a key is the gap between the previous
 // keystroke and this one. In "good", the time for `d` is the gap between the
@@ -16,7 +15,7 @@ import { ALL_FINGERS, expectedFingers, type FingerId } from '../typing/fingerMap
 import { charCounts, currentWord, type CharCounts, type Keystroke, type TestState } from '../typing/test';
 import { attributeFinger, MIN_CONFIDENCE, type HandFrame } from '../vision/fingerAttribution';
 import type { KeyboardMap } from '../vision/keyboardMap';
-import { buildInsights, findPatterns, pickMoments, type Insight, type Moment, type Patterns } from './patterns';
+import { findFocus, findPatterns, pickMoments, type FocusGroup, type Moment, type Patterns } from './patterns';
 
 export const PAUSE_MS = 2000;
 export const MIN_SAMPLES = 2;
@@ -51,26 +50,11 @@ export interface WordStat {
   slowestIndex: number;
 }
 
-export interface FormSplit {
-  strokes: number;
-  errorRate: number;
-  medianMs: number | null;
-}
-
-export interface FormAnalysis {
-  strokesTracked: number;
-  pctBent: { Left: number | null; Right: number | null };
-  pctHighLift: number | null;
-  bent: FormSplit;
-  neutral: FormSplit;
-}
-
 export interface TimelinePoint {
   s: number; // seconds since start (end of the bucket)
   wpm: number; // running net WPM up to this second
   raw: number; // raw WPM within this second
   errors: number;
-  bent: number | null; // fraction of tracked keystrokes in this second with a bent wrist
 }
 
 export interface FingerKeyStat {
@@ -126,11 +110,11 @@ export interface Analysis {
   slowestBigrams: BigramStat[];
   slowestWords: WordStat[];
   timeline: TimelinePoint[];
-  form: FormAnalysis | null;
   fingers: FingerAnalysis | null;
   patterns: Patterns;
   moments: Moment[];
-  insights: Insight[];
+  /** What to work on: only things that went wrong or were slow. */
+  focus: FocusGroup[];
 }
 
 export function median(xs: number[]): number | null {
@@ -141,9 +125,6 @@ export function median(xs: number[]): number | null {
 }
 
 export const keyLabel = (k: string) => (k === ' ' ? 'space' : k);
-
-const anyBent = (k: Keystroke) => !!(k.form?.Left?.bent || k.form?.Right?.bent);
-const hasForm = (k: Keystroke) => !!(k.form && (k.form.Left || k.form.Right));
 
 export function expectedKey(s: Keystroke, words: string[]): string {
   if (s.kind === 'space') return s.correct ? ' ' : (words[s.word][s.pos] ?? ' ').toLowerCase();
@@ -226,28 +207,6 @@ export function analyze(state: TestState, frames: HandFrame[] = [], aspect = 16 
   }
   const slowestWords = words.sort((a, b) => b.avgMs - a.avgMs).slice(0, 5);
 
-  // Form vs typing.
-  let form: FormAnalysis | null = null;
-  const tracked = strokes.filter(hasForm);
-  if (tracked.length > 0) {
-    const split = (xs: Keystroke[]): FormSplit => ({
-      strokes: xs.length,
-      errorRate: xs.length ? xs.filter((k) => !k.correct).length / xs.length : 0,
-      medianMs: median(xs.filter((k) => latencyOf.has(k)).map((k) => latencyOf.get(k)!)),
-    });
-    const pct = (side: 'Left' | 'Right') => {
-      const seen = tracked.filter((k) => k.form![side]);
-      return seen.length ? (100 * seen.filter((k) => k.form![side]!.bent).length) / seen.length : null;
-    };
-    form = {
-      strokesTracked: tracked.length,
-      pctBent: { Left: pct('Left'), Right: pct('Right') },
-      pctHighLift: (100 * tracked.filter((k) => k.form!.Left?.highLift || k.form!.Right?.highLift).length) / tracked.length,
-      bent: split(tracked.filter(anyBent)),
-      neutral: split(tracked.filter((k) => !anyBent(k))),
-    };
-  }
-
   const durationS =
     state.startedAt !== null && state.finishedAt !== null ? (state.finishedAt - state.startedAt) / 1000 : 0;
 
@@ -264,13 +223,11 @@ export function analyze(state: TestState, frames: HandFrame[] = [], aspect = 16 
       while (idx < strokes.length && strokes[idx].t <= endT + 1e-6) inBucket.push(strokes[idx++]);
       cumCorrect += inBucket.filter((k) => k.correct).length;
       const span = endS - (b - 1);
-      const formed = inBucket.filter(hasForm);
       timeline.push({
         s: endS,
         wpm: cumCorrect / 5 / (endS / 60),
         raw: span > 0 ? inBucket.length / 5 / (span / 60) : 0,
         errors: inBucket.filter((k) => !k.correct).length,
-        bent: formed.length ? formed.filter(anyBent).length / formed.length : null,
       });
     }
   }
@@ -292,7 +249,7 @@ export function analyze(state: TestState, frames: HandFrame[] = [], aspect = 16 
   const overallMedianMs = median(cleanLatencies);
   const patterns = findPatterns(state, latencyOf);
   const moments = pickMoments(state, latencyOf, overallMedianMs, fingers?.byStroke ?? new Map());
-  const insights = buildInsights({ habits: fingers?.habits ?? [], patterns, mostMissed, pctBent: form?.pctBent ?? null });
+  const focus = findFocus({ habits: fingers?.habits ?? null, patterns, keys: Object.values(keys), typicalMs: overallMedianMs });
 
   return {
     durationS,
@@ -310,11 +267,10 @@ export function analyze(state: TestState, frames: HandFrame[] = [], aspect = 16 
     slowestBigrams,
     slowestWords,
     timeline,
-    form,
     fingers,
     patterns,
     moments,
-    insights,
+    focus,
   };
 }
 

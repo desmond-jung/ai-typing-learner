@@ -1,12 +1,26 @@
-// Records the camera canvas (video + tracking overlay + finger flashes) during
-// a test so moments can be replayed afterwards. Stays in memory only.
+// Records the plain camera picture (no tracking overlay) during a test so
+// moments can be replayed afterwards. Stays in memory only.
 
-import { useCallback, useEffect, useRef, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, type RefObject } from 'react';
+import type { HandFrame } from './fingerAttribution';
 
 export interface Clip {
   url: string;
-  /** performance.now() when recording started: keystroke time t is at (t - startT) / 1000 s in the video. */
+  /** performance.now() when recording was asked to start. (The recorder's own 'start' event comes ~100 ms into the video.) */
   startT: number;
+}
+
+/**
+ * Where in the video (seconds) a key press at time `t` can be seen. A camera frame
+ * reaches the recording a little after it was taken, so this looks up when the
+ * first frame taken after the press was shown.
+ */
+export function clipTime(clip: Clip, frames: HandFrame[], t: number): number {
+  const shown = frames.filter((f) => f.shownT !== undefined).sort((a, b) => a.t - b.t);
+  const lags = shown.map((f) => f.shownT! - f.t).sort((a, b) => a - b);
+  const frame = shown.find((f) => f.t >= t);
+  const at = frame && frame.t - t < 200 ? frame.shownT! : t + (lags[lags.length >> 1] ?? 0);
+  return Math.max(0, (at - clip.startT + 17) / 1000); // half a frame on, so it lands after the press and not just before
 }
 
 interface Active {
@@ -43,7 +57,6 @@ export function useClipRecorder(canvasRef: RefObject<HTMLCanvasElement | null>) 
     const mr = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 2_500_000 });
     const a: Active = { mr, stream, chunks: [], startT: performance.now(), mime };
     mr.ondataavailable = (e) => e.data.size && a.chunks.push(e.data);
-    mr.onstart = () => (a.startT = performance.now());
     mr.start(1000);
     active.current = a;
   }, [canvasRef, discard]);
@@ -68,5 +81,6 @@ export function useClipRecorder(canvasRef: RefObject<HTMLCanvasElement | null>) 
 
   useEffect(() => discard, [discard]);
 
-  return { start, finish, ageMs };
+  // Stable identity: callers use this in effect deps, and the app re-renders ~10x/s while the camera runs.
+  return useMemo(() => ({ start, finish, ageMs }), [start, finish, ageMs]);
 }

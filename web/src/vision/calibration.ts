@@ -8,8 +8,10 @@
 // way), which would otherwise make every finger come out on the wrong hand.
 
 import { expectedFingers, type FingerName, type Hand } from '../typing/fingerMap';
+import type { Keystroke } from '../typing/test';
 import { attributeFinger, framesBetween, tipPositionAt, type HandFrame } from './fingerAttribution';
-import { buildKeyboardMap, type KeyboardMap, type Pt } from './keyboardMap';
+import type { Look } from './drift';
+import { buildKeyboardMap, keyPosition, type KeyboardMap, type Pt } from './keyboardMap';
 
 /** Home row first (easiest), then the top and bottom rows. */
 export const CAL_SEQUENCE = [...'fjdksla;ghrueiwoqptyvmc,x.z/bn'];
@@ -23,6 +25,8 @@ export interface Calibration {
   map: KeyboardMap;
   keys: number; // keys measured
   createdAt: number;
+  /** What the keyboard looked like, to notice later if the camera or keyboard moves. */
+  look?: Look;
 }
 
 export interface CalibrationResult {
@@ -78,4 +82,48 @@ export function buildCalibration(samples: CalSample[], frames: HandFrame[], aspe
     swapped,
     errorKeys: map ? map.errorKeys : null,
   };
+}
+
+/**
+ * Should "swap L/R" be on? Hands are labelled by on-screen position, so once we
+ * know which way the keyboard runs, F must be on the Left label's side of J.
+ */
+export function shouldSwapHands(map: KeyboardMap, mirror: boolean): boolean {
+  const fLeftOfJ = keyPosition(map, 'f')![0] < keyPosition(map, 'j')![0];
+  return mirror ? fLeftOfJ : !fLeftOfJ;
+}
+
+const FINGERS: FingerName[] = ['index', 'middle', 'ring', 'pinky'];
+
+/**
+ * Learn how far tracked fingertips appear from the keycaps, for a map made from
+ * a picture. At every key press some fingertip is on that key, whichever finger
+ * it is, so the shift that brings a fingertip closest to each pressed key is the
+ * right one. Sideways shifts are kept small: a whole key sideways would fit too.
+ */
+export function learnOffset(map: KeyboardMap, strokes: Keystroke[], frames: HandFrame[], aspect: number): KeyboardMap {
+  if (!map.offset) return map;
+  const plain = { ...map, offset: undefined };
+  const sorted = [...frames].sort((a, b) => a.t - b.t);
+  const presses: Pt[][] = []; // per key press: each fingertip relative to the keycap
+  for (const s of strokes) {
+    const key = s.kind === 'char' && /^[a-z;,./]$/i.test(s.typed) ? keyPosition(plain, s.typed) : null;
+    if (!key) continue;
+    const tips = (['Left', 'Right'] as Hand[]).flatMap((side) =>
+      FINGERS.map((f) => tipPositionAt(sorted, s.t, side, f, aspect)?.p).filter((p): p is Pt => !!p),
+    );
+    if (tips.length) presses.push(tips.map((p) => [p[0] - key[0], p[1] - key[1]]));
+  }
+  if (presses.length < 20) return map;
+  const u = map.keyPitch;
+  const closest = (o: Pt) => presses.map((tips) => Math.min(...tips.map((p) => Math.hypot(p[0] - o[0], p[1] - o[1]))) / u).sort((a, b) => a - b);
+  let best: { o: Pt; cost: number } | null = null;
+  for (let x = -0.4; x <= 0.401; x += 0.1)
+    for (let y = -1; y <= 1.001; y += 0.1) {
+      const o: Pt = [x * u, y * u];
+      const d = closest(o);
+      const cost = d[d.length >> 1] + 0.05 * Math.hypot(x, y); // ties go to the smaller shift
+      if (!best || cost < best.cost) best = { o, cost };
+    }
+  return best && best.cost < 0.45 ? { ...map, offset: best.o } : map; // no clear answer: keep what we had
 }

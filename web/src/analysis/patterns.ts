@@ -1,4 +1,4 @@
-// Letter-pair patterns, replay moments and plain-language findings.
+// Letter-pair patterns, replay moments and what to work on.
 
 import { expectedFingers, fingerLabel, type FingerId } from '../typing/fingerMap';
 import type { Keystroke, TestState } from '../typing/test';
@@ -20,10 +20,12 @@ export interface PairStat {
   count: number; // times typed
   errors: number; // times the second letter was mistyped
   medianMs: number | null; // median time for the second letter (clean transitions)
+  timed: number; // how many of those there were
 }
 
 export interface PatternGroup {
   count: number;
+  timed: number;
   errors: number;
   medianMs: number | null;
   /** How much slower than switching fingers (1.5 = 50% slower). */
@@ -50,13 +52,14 @@ interface PairAcc {
 }
 
 function group(pairs: Map<string, PairAcc>, baselineMs: number | null): PatternGroup {
-  const list = [...pairs.entries()].map(([pair, a]) => ({ pair, count: a.count, errors: a.errors, medianMs: median(a.lat) }));
+  const list = [...pairs.entries()].map(([pair, a]) => ({ pair, count: a.count, errors: a.errors, medianMs: median(a.lat), timed: a.lat.length }));
   list.sort((a, b) => (b.medianMs ?? -1) - (a.medianMs ?? -1) || b.errors - a.errors);
   const all = [...pairs.values()];
   const med = median(all.flatMap((a) => a.lat));
   return {
     count: all.reduce((n, a) => n + a.count, 0),
     errors: all.reduce((n, a) => n + a.errors, 0),
+    timed: all.reduce((n, a) => n + a.lat.length, 0),
     medianMs: med,
     ratio: med !== null && baselineMs ? med / baselineMs : null,
     pairs: list,
@@ -202,72 +205,83 @@ export function pickMoments(
 }
 
 // ---------------------------------------------------------------------------
-// Plain-language findings ("What to work on")
+// What to work on
 // ---------------------------------------------------------------------------
 
-export type InsightKind = 'finger' | 'pattern' | 'accuracy' | 'posture' | 'good';
-
-export interface Insight {
-  kind: InsightKind;
-  /** Short text; segments wrapped in **double asterisks** are emphasised. */
-  text: string;
+export interface FocusItem {
+  /** Keys or pairs: "e", "oo", "e→d", or several for a whole group. */
+  targets: string[];
+  finger?: FingerId;
+  /** Got wrong this often, and what was typed instead most of the time. */
+  wrong?: { errors: number; of: number; instead?: string };
+  /** Slower than the comparison speed by this factor. */
+  slow?: { ms: number; ratio: number };
+  /** Pressed with the wrong finger. */
+  used?: { finger: FingerId; should: FingerId[]; times: number; of: number };
 }
 
-export interface InsightInput {
-  habits: { key: string; used: FingerId; count: number; total: number; expected: FingerId[] }[];
+export interface FocusGroup {
+  id: 'fingers' | 'doubles' | 'same-finger' | 'letters';
+  items: FocusItem[]; // worst first; empty = nothing stood out
+  /** Was there anything of this kind in the test to judge? */
+  seen: boolean;
+}
+
+export interface FocusInput {
+  /** null = the camera saw no hands. */
+  habits: { key: string; used: FingerId; count: number; total: number; expected: FingerId[] }[] | null;
   patterns: Patterns;
-  mostMissed: { key: string; errors: number; attempts: number; confusions: Record<string, number> }[];
-  pctBent: { Left: number | null; Right: number | null } | null;
+  keys: { key: string; attempts: number; errors: number; latencies: number[]; medianMs: number | null; confusions: Record<string, number> }[];
+  typicalMs: number | null;
 }
 
-const pct = (r: number) => `${Math.round((r - 1) * 100)}%`;
-const keyName = (k: string) => (k === ' ' ? 'space' : k);
+const SLOW = 1.25; // 25% slower than usual
+const often = (errors: number, of: number) => errors >= 2 ? errors / of >= 0.1 : errors === 1 && of >= 2 && of <= 4;
+const severity = (i: FocusItem) => (i.wrong ? i.wrong.errors * (1 + i.wrong.errors / i.wrong.of) : 0) + (i.slow ? i.slow.ratio - 1 : 0);
+const worstFirst = (items: FocusItem[], max: number) => items.sort((a, b) => severity(b) - severity(a)).slice(0, max);
+const pairName = (p: string) => (p[0] === p[1] ? p : `${p[0]}→${p[1]}`);
 
-export function buildInsights({ habits, patterns, mostMissed, pctBent }: InsightInput, max = 5): Insight[] {
-  const out: (Insight & { weight: number })[] = [];
+/** Problems among letter pairs; if no single pair stands out but together they're slow, says that instead. */
+function pairItems(g: PatternGroup, baselineMs: number | null, finger?: FingerId): FocusItem[] {
+  const items: FocusItem[] = [];
+  for (const p of g.pairs) {
+    const ratio = p.medianMs !== null && baselineMs ? p.medianMs / baselineMs : 0;
+    const wrong = often(p.errors, p.count) ? { errors: p.errors, of: p.count } : undefined;
+    const slow = p.timed >= 2 && ratio >= SLOW ? { ms: p.medianMs!, ratio } : undefined;
+    if (wrong || slow) items.push({ targets: [pairName(p.pair)], finger, wrong, slow });
+  }
+  if (!items.length && g.timed >= 3 && g.ratio !== null && g.ratio >= SLOW)
+    items.push({ targets: g.pairs.slice(0, 4).map((p) => pairName(p.pair)), finger, slow: { ms: g.medianMs!, ratio: g.ratio } });
+  return items;
+}
 
-  // A habit needs repeat evidence: at least twice, and at least 30% of that key's presses.
-  for (const h of habits.filter((h) => h.count >= 2 && h.count / h.total >= 0.3).slice(0, 3)) {
-    out.push({
-      kind: 'finger',
-      weight: 10 + h.count,
-      text: `You type **${keyName(h.key)}** with your **${fingerLabel(h.used)}**. It should be your ${h.expected.map((f) => fingerLabel(f)).join(' or ')} (${h.count} of ${h.total} times).`,
+/** Everything that went wrong or was slow in a test, grouped. One-off slips on common keys are left out. */
+export function findFocus({ habits, patterns, keys, typicalMs }: FocusInput): FocusGroup[] {
+  const groups: FocusGroup[] = [];
+  if (habits)
+    groups.push({
+      id: 'fingers',
+      seen: true,
+      // A habit needs repeat evidence: at least twice, and at least 30% of that key's presses.
+      items: habits
+        .filter((h) => h.count >= 2 && h.count / h.total >= 0.3)
+        .slice(0, 5)
+        .map((h) => ({ targets: [h.key], used: { finger: h.used, should: h.expected, times: h.count, of: h.total } })),
     });
+  groups.push({ id: 'doubles', seen: patterns.doubles.count > 0, items: worstFirst(pairItems(patterns.doubles, patterns.baselineMs), 5) });
+  groups.push({
+    id: 'same-finger',
+    seen: patterns.sameFinger.length > 0,
+    items: worstFirst(patterns.sameFinger.flatMap((g) => pairItems(g, patterns.baselineMs, g.finger)), 6),
+  });
+  const letters: FocusItem[] = [];
+  for (const k of keys) {
+    const ratio = k.medianMs !== null && typicalMs ? k.medianMs / typicalMs : 0;
+    const instead = Object.entries(k.confusions).sort((a, b) => b[1] - a[1])[0]?.[0];
+    const wrong = often(k.errors, k.attempts) ? { errors: k.errors, of: k.attempts, instead } : undefined;
+    const slow = k.latencies.length >= 3 && ratio >= SLOW ? { ms: k.medianMs!, ratio } : undefined;
+    if (wrong || slow) letters.push({ targets: [k.key], wrong, slow });
   }
-
-  const d = patterns.doubles;
-  if (d.count >= 3 && d.ratio !== null && d.ratio >= 1.25) {
-    const worst = d.pairs.filter((p) => p.medianMs !== null).slice(0, 3).map((p) => p.pair).join(', ');
-    out.push({ kind: 'pattern', weight: 6 + d.ratio, text: `Double letters slow you down: **${worst}** take ${pct(d.ratio)} longer than switching fingers.` });
-  } else if (d.count >= 3 && d.errors / d.count >= 0.2) {
-    out.push({ kind: 'pattern', weight: 6, text: `You often slip on double letters (${d.errors} of ${d.count} wrong).` });
-  }
-
-  const sf = patterns.sameFinger.find((g) => g.count >= 3 && g.ratio !== null && g.ratio >= 1.25);
-  if (sf) {
-    const pairs = sf.pairs.slice(0, 3).map((p) => `${p.pair[0]}→${p.pair[1]}`).join(', ');
-    out.push({ kind: 'pattern', weight: 5 + sf.ratio!, text: `Same-finger pairs on your **${fingerLabel(sf.finger)}** (${pairs}) are ${pct(sf.ratio!)} slower than switching fingers.` });
-  }
-
-  const miss = mostMissed.find((k) => k.errors >= 2);
-  if (miss) {
-    const instead = Object.entries(miss.confusions).sort((a, b) => b[1] - a[1])[0]?.[0];
-    out.push({
-      kind: 'accuracy',
-      weight: 4 + miss.errors,
-      text: `You miss **${keyName(miss.key)}** often (${miss.errors} of ${miss.attempts})${instead !== undefined ? `, usually typing **${keyName(instead)}** instead` : ''}.`,
-    });
-  }
-
-  for (const side of ['Left', 'Right'] as const) {
-    const p = pctBent?.[side];
-    if (p !== null && p !== undefined && p >= 30) {
-      out.push({ kind: 'posture', weight: 3 + p / 50, text: `Your **${side.toLowerCase()} wrist** was bent ${Math.round(p)}% of the time. Keep it level and floating.` });
-    }
-  }
-
-  out.sort((a, b) => b.weight - a.weight);
-  const insights = out.slice(0, max).map(({ kind, text }) => ({ kind, text }));
-  if (!insights.length) insights.push({ kind: 'good', text: 'No clear problem patterns in this test. Try a longer test, or turn on punctuation, for more to analyse.' });
-  return insights;
+  groups.push({ id: 'letters', seen: keys.length > 0, items: worstFirst(letters, 6) });
+  return groups;
 }

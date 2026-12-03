@@ -1,17 +1,20 @@
 import { useState } from 'react';
 import { keyLabel, type Analysis, type KeyStat } from '../analysis/analyze';
-import type { Insight, PatternGroup, SameFingerGroup } from '../analysis/patterns';
+import type { FocusGroup, FocusItem } from '../analysis/patterns';
 import { expectedFingers, FINGER_COLORS, fingerColor, fingerLabel, type FingerId } from '../typing/fingerMap';
+import type { HandFrame } from '../vision/fingerAttribution';
 import type { Clip } from '../vision/useClipRecorder';
 import type { Drill, ProgressMap } from '../analysis/practice';
+import type { GoalReport } from '../profile/goalTips';
+import { GoalsCard } from './GoalsCard';
 import { PracticePlanCard } from './Practice';
 import { Replay } from './Replay';
 import { TimelineChart } from './TimelineChart';
 
-// Sequential blue ramp, dark-surface order: near-surface (low) -> bright (high).
-const RAMP = ['#0e3d7e', '#0f4a96', '#1757ac', '#1b64be', '#2370cd', '#257de0', '#338ced', '#519ced', '#6aabf1', '#84b9f3', '#9dc8f7', '#b6d5f8', '#cce3fd'];
+// Sequential blue ramp: pale (low) -> deep (high).
+const RAMP = ['#dcebfd', '#cce3fd', '#b6d5f8', '#9dc8f7', '#84b9f3', '#6aabf1', '#519ced', '#338ced', '#257de0', '#2370cd', '#1b64be', '#1757ac', '#0f4a96'];
 const rampColor = (t: number) => RAMP[Math.round(Math.min(1, Math.max(0, t)) * (RAMP.length - 1))];
-const inkOn = (t: number) => (t > 0.55 ? '#191919' : '#efefef');
+const inkOn = (t: number) => (t > 0.6 ? '#ffffff' : '#2a2420');
 const ROWS = ['qwertyuiop', 'asdfghjkl;', 'zxcvbnm,./'];
 const ms = (v: number | null) => (v === null ? '–' : `${Math.round(v)} ms`);
 
@@ -39,53 +42,84 @@ const tipAt = (e: React.MouseEvent, lines: string[]): Tip => {
   return { x: r.left + r.width / 2, y: r.top, lines };
 };
 
-/** Renders text with **emphasis** segments. */
-function Rich({ text }: { text: string }) {
+const FOCUS: Record<FocusGroup['id'], { title: string; hint: string; none: string }> = {
+  fingers: { title: 'Wrong finger', hint: 'keys you press with the wrong finger', none: 'No wrong-finger habits.' },
+  doubles: { title: 'Double letters', hint: 'the same letter twice in a row', none: 'None in this test.' },
+  'same-finger': { title: 'Same-finger pairs', hint: 'one finger types two different letters in a row', none: 'None in this test.' },
+  letters: { title: 'Letters', hint: 'single keys you miss or are slow to reach', none: 'None in this test.' },
+};
+
+function FocusRow({ item }: { item: FocusItem }) {
+  const { wrong, slow, used, finger } = item;
   return (
-    <>
-      {text.split(/(\*\*[^*]+\*\*)/).map((part, i) =>
-        part.startsWith('**') ? <strong key={i}>{part.slice(2, -2)}</strong> : <span key={i}>{part}</span>,
-      )}
-    </>
+    <li className="focus-row">
+      <span className="focus-targets">
+        {item.targets.map((t) => (
+          <kbd key={t}>{keyLabel(t)}</kbd>
+        ))}
+      </span>
+      <span className="focus-what">
+        {finger && (
+          <span className="focus-finger">
+            <span className="finger-swatch" style={{ background: fingerColor(finger) }} />
+            {fingerLabel(finger)}
+          </span>
+        )}
+        {used && (
+          <span>
+            you use your <strong>{fingerLabel(used.finger)}</strong>, should be {used.should.map((f) => fingerLabel(f)).join(' or ')}{' '}
+            <span className="detail">
+              ({used.times} of {used.of})
+            </span>
+          </span>
+        )}
+        {wrong && (
+          <span className="focus-wrong">
+            wrong {wrong.errors} of {wrong.of}
+            {wrong.instead !== undefined && <span className="detail"> typed {keyLabel(wrong.instead)}</span>}
+          </span>
+        )}
+        {slow && (
+          <span className="focus-slow">
+            {slow.ratio.toFixed(1)}× slower <span className="detail">{ms(slow.ms)}</span>
+          </span>
+        )}
+      </span>
+    </li>
   );
 }
 
-// ---------------------------------------------------------------------------
-
-const INSIGHT_META: Record<Insight['kind'], { icon: string; label: string }> = {
-  finger: { icon: '✋', label: 'Finger' },
-  pattern: { icon: '⇄', label: 'Pattern' },
-  accuracy: { icon: '✕', label: 'Accuracy' },
-  posture: { icon: '⌒', label: 'Posture' },
-  good: { icon: '✓', label: 'Nice' },
-};
-
-function WhatToWorkOn({ insights, calibrated }: { insights: Insight[]; calibrated: boolean }) {
+function WhatToWorkOn({ focus, calibrated, onCalibrate }: { focus: FocusGroup[]; calibrated: boolean; onCalibrate?: () => void }) {
   return (
     <div className="card">
       <div className="card-header">
         <h3>What to work on</h3>
       </div>
-      {!calibrated && insights.some((i) => i.kind === 'finger') && <CalibrationNotice />}
-      <ol className="insights">
-        {insights.map((ins, i) => (
-          <li key={i} className={`insight ${ins.kind}`}>
-            <span className="insight-tag">
-              <span aria-hidden>{INSIGHT_META[ins.kind].icon}</span> {INSIGHT_META[ins.kind].label}
-            </span>
-            <span className="insight-text">
-              <Rich text={ins.text} />
-            </span>
-          </li>
+      {!calibrated && focus.some((g) => g.id === 'fingers' && g.items.length > 0) && <CalibrationNotice onCalibrate={onCalibrate} />}
+      <div className="focus-groups">
+        {focus.map((g) => (
+          <section key={g.id}>
+            <h4>{FOCUS[g.id].title}</h4>
+            <p className="focus-hint">{FOCUS[g.id].hint}</p>
+            {g.items.length ? (
+              <ul>
+                {g.items.map((item) => (
+                  <FocusRow key={item.targets.join()} item={item} />
+                ))}
+              </ul>
+            ) : (
+              <p className="focus-none">{g.seen && g.id !== 'fingers' ? '✓ Nothing stood out.' : FOCUS[g.id].none}</p>
+            )}
+          </section>
         ))}
-      </ol>
+      </div>
     </div>
   );
 }
 
 // ---------------------------------------------------------------------------
 
-function WrongFingers({ a, calibrated }: { a: Analysis; calibrated: boolean }) {
+function WrongFingers({ a, calibrated, onCalibrate }: { a: Analysis; calibrated: boolean; onCalibrate?: () => void }) {
   const f = a.fingers;
   const hasFingers = !!f && Object.keys(f.perKey).length > 0;
   const [mode, setMode] = useState<'fingers' | 'speed' | 'misses'>(hasFingers ? 'fingers' : 'speed');
@@ -170,7 +204,7 @@ function WrongFingers({ a, calibrated }: { a: Analysis; calibrated: boolean }) {
           </button>
         </div>
       </div>
-      {!calibrated && f && <CalibrationNotice />}
+      {!calibrated && f && <CalibrationNotice onCalibrate={onCalibrate} />}
       {f && (
         <p className="card-sub">
           <strong className="hl">{f.correctPct === null ? '–' : `${Math.round(f.correctPct)}%`}</strong> of keystrokes used the correct finger
@@ -204,7 +238,7 @@ function WrongFingers({ a, calibrated }: { a: Analysis; calibrated: boolean }) {
                 <span>{fmt(lo)}</span>
                 <div className="legend-bar" style={{ background: `linear-gradient(90deg, ${RAMP.join(',')})` }} />
                 <span>{fmt(hi)}</span>
-                <span className="legend-note">{mode === 'speed' ? 'brighter = slower' : 'brighter = missed more'}</span>
+                <span className="legend-note">{mode === 'speed' ? 'darker = slower' : 'darker = missed more'}</span>
               </div>
             )
           )}
@@ -256,106 +290,12 @@ function WrongFingers({ a, calibrated }: { a: Analysis; calibrated: boolean }) {
 
 // ---------------------------------------------------------------------------
 
-function Ratio({ r }: { r: number | null }) {
-  if (r === null) return <span className="detail">–</span>;
-  if (r > 0.9 && r < 1.1) return <span className="ratio">about the same</span>;
-  return <span className={r >= 1.25 ? 'ratio bad' : 'ratio'}>{r >= 1 ? `${r.toFixed(1)}× slower` : `${(1 / r).toFixed(1)}× faster`}</span>;
-}
-
-function DoubleLetters({ g, baselineMs }: { g: PatternGroup; baselineMs: number | null }) {
-  return (
-    <div className="card">
-      <div className="card-header">
-        <h3>Double letters</h3>
-        <Ratio r={g.ratio} />
-      </div>
-      <p className="card-sub">The same letter twice in a row (oo, ll, ss). Compared with switching fingers ({ms(baselineMs)}).</p>
-      {g.count === 0 ? (
-        <p className="empty">No double letters in this test.</p>
-      ) : (
-        <table className="key-table">
-          <thead>
-            <tr>
-              <th>Pair</th>
-              <th className="num">Times</th>
-              <th className="num">Median</th>
-              <th className="num">Errors</th>
-            </tr>
-          </thead>
-          <tbody>
-            {g.pairs.slice(0, 6).map((p) => (
-              <tr key={p.pair}>
-                <td>
-                  <kbd>{p.pair}</kbd>
-                </td>
-                <td className="num">{p.count}</td>
-                <td className="num">{ms(p.medianMs)}</td>
-                <td className={`num ${p.errors ? 'c-bad' : ''}`}>{p.errors}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-    </div>
-  );
-}
-
-function SameFinger({ groups, baselineMs }: { groups: SameFingerGroup[]; baselineMs: number | null }) {
-  return (
-    <div className="card">
-      <div className="card-header">
-        <h3>Same-finger pairs</h3>
-      </div>
-      <p className="card-sub">
-        Two different letters in a row that the chart gives to one finger (e→d, u→n), so that finger has to move twice. Compared with
-        switching fingers ({ms(baselineMs)}).
-      </p>
-      {groups.length === 0 ? (
-        <p className="empty">No same-finger pairs in this test.</p>
-      ) : (
-        <table className="key-table">
-          <thead>
-            <tr>
-              <th>Finger</th>
-              <th>Pairs</th>
-              <th className="num">Median</th>
-              <th className="num">vs switching</th>
-            </tr>
-          </thead>
-          <tbody>
-            {groups.slice(0, 6).map((g) => (
-              <tr key={g.finger}>
-                <td className="nowrap">
-                  <span className="finger-swatch" style={{ background: fingerColor(g.finger) }} />
-                  {fingerLabel(g.finger)}
-                </td>
-                <td className="pairs">
-                  {g.pairs.slice(0, 4).map((p) => (
-                    <span key={p.pair} className={`pair-chip ${p.errors ? 'bad' : ''}`} title={`${p.count}× · ${ms(p.medianMs)} · ${p.errors} errors`}>
-                      {p.pair[0]}→{p.pair[1]}
-                      {p.count > 1 && <span className="detail"> ×{p.count}</span>}
-                    </span>
-                  ))}
-                </td>
-                <td className="num">{ms(g.medianMs)}</td>
-                <td className="num">
-                  <Ratio r={g.ratio} />
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-
 interface Props {
   a: Analysis;
   label: string;
   clip: Clip | null;
+  /** Tracked frames of the test: they tell where in the clip each key press is. */
+  frames: HandFrame[];
   startedAt: number;
   /** Drills built from this test; omitted on a drill round's own results. */
   plan?: Drill[];
@@ -363,19 +303,72 @@ interface Props {
   onPractice?: (i: number) => void;
   /** Whether finger calibration has been done (finger results are rough without it). */
   calibrated?: boolean;
+  onCalibrate?: () => void;
+  /** This test against the signed-in person's goals; null when signed out. */
+  goals?: GoalReport | null;
+  onSetGoals?: () => void;
   onDownloadData?: () => void;
+  /** Camera wasn't on for this test: show what it would add instead of empty finger sections. */
+  cameraOff?: boolean;
+  onEnableCamera?: () => void;
+  /** How well the camera saw the hands during this test. */
+  vision?: { confidence: number | null; coverage: { Left: number; Right: number } } | null;
 }
 
-function CalibrationNotice() {
+function MissingTeaser({ onEnable }: { onEnable?: () => void }) {
   return (
-    <p className="cal-notice">
-      Finger detection isn't calibrated yet, so finger results may be wrong. Click <strong>Calibrate fingers</strong> in the camera panel (about 30
-      seconds) before your next test.
+    <div className="card teaser">
+      <div className="card-header">
+        <h3>What you're missing</h3>
+      </div>
+      <p className="card-sub">This test ran without the camera. With it on, this page would also show:</p>
+      <ul className="teaser-list">
+        <li><strong>Wrong-finger habits</strong>: which letters you press with the wrong finger, and which finger it should be.</li>
+        <li><strong>Finger-by-finger keyboard</strong>: every key coloured by the finger you actually used.</li>
+        <li><strong>Replays</strong>: slow-motion clips of each typo, wrong-finger press and hesitation.</li>
+      </ul>
+      {onEnable && (
+        <button onClick={onEnable}>Enable camera</button>
+      )}
+      <p className="card-sub privacy-line">Video is processed on this device and never uploaded.</p>
+    </div>
+  );
+}
+
+function VisionNote({ vision }: { vision: NonNullable<Props['vision']> }) {
+  const notes: string[] = [];
+  for (const side of ['Left', 'Right'] as const) {
+    const c = vision.coverage[side];
+    if (c < 0.6) notes.push(`Your ${side.toLowerCase()} hand was only visible ${Math.round(c * 100)}% of the time, so its finger results are limited.`);
+  }
+  if (vision.confidence !== null && vision.confidence < 0.5) notes.push("The camera couldn't see your hands well in this test. More light or a steeper camera angle will make finger results more reliable.");
+  return (
+    <p className="vision-note">
+      Hand tracking during this test: <strong>{vision.confidence === null ? '–' : `${Math.round(vision.confidence * 100)}%`}</strong>
+      {notes.map((n) => (
+        <span key={n} className="vision-warn">
+          {' '}
+          {n}
+        </span>
+      ))}
     </p>
   );
 }
 
-export function Results({ a, label, clip, startedAt, plan, progress, onPractice, calibrated = true, onDownloadData }: Props) {
+function CalibrationNotice({ onCalibrate }: { onCalibrate?: () => void }) {
+  return (
+    <p className="cal-notice">
+      Finger detection needs calibrating, so finger results may be wrong.{' '}
+      {onCalibrate && (
+        <button className="link" onClick={onCalibrate}>
+          Calibrate camera
+        </button>
+      )}
+    </p>
+  );
+}
+
+export function Results({ a, label, clip, frames, startedAt, plan, progress, onPractice, calibrated = true, onCalibrate, goals = null, onSetGoals, onDownloadData, cameraOff = false, onEnableCamera, vision = null }: Props) {
   return (
     <section className="results">
       <div className="tiles">
@@ -414,16 +407,20 @@ export function Results({ a, label, clip, startedAt, plan, progress, onPractice,
         </span>
       </div>
 
-      <TimelineChart points={a.timeline} tracked={a.form !== null} />
-      <WhatToWorkOn insights={a.insights} calibrated={calibrated} />
+      <TimelineChart points={a.timeline} />
+      {onSetGoals && <GoalsCard report={goals} onSetGoals={onSetGoals} />}
+      <WhatToWorkOn focus={a.focus} calibrated={calibrated} onCalibrate={onCalibrate} />
       {plan && progress && onPractice && <PracticePlanCard plan={plan} progress={progress} onStart={onPractice} />}
-      <WrongFingers a={a} calibrated={calibrated} />
-      <div className="two-col">
-        <DoubleLetters g={a.patterns.doubles} baselineMs={a.patterns.baselineMs} />
-        <SameFinger groups={a.patterns.sameFinger} baselineMs={a.patterns.baselineMs} />
-      </div>
-      <Replay clip={clip} moments={a.moments} startedAt={startedAt} />
-      {onDownloadData && (
+      {cameraOff && !a.fingers ? (
+        <MissingTeaser onEnable={onEnableCamera} />
+      ) : (
+        <>
+          {vision && <VisionNote vision={vision} />}
+          <WrongFingers a={a} calibrated={calibrated} onCalibrate={onCalibrate} />
+        </>
+      )}
+      {!(cameraOff && !clip) && <Replay clip={clip} frames={frames} moments={a.moments} startedAt={startedAt} />}
+      {onDownloadData && !cameraOff && (
         <p className="data-download">
           Finger detection looking wrong?{' '}
           <button className="link" onClick={onDownloadData}>

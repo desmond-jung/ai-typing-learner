@@ -27,7 +27,9 @@ import { keyPosition, type KeyboardMap, type Pt } from './keyboardMap';
 
 export interface HandFrame {
   t: number; // performance.now() timeline (ms) when the frame was captured
-  hands: { side: Hand; lm: [number, number, number][] }[]; // 21 normalized landmarks
+  /** When this frame was drawn on screen, and so recorded for replays (a little after `t`). */
+  shownT?: number;
+  hands: { side: Hand; lm: [number, number, number][]; score?: number }[]; // 21 normalized landmarks; score = tracker certainty 0..1
 }
 
 export interface Attribution {

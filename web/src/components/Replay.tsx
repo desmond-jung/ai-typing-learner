@@ -1,14 +1,16 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Moment, MomentKind } from '../analysis/patterns';
-import type { Clip } from '../vision/useClipRecorder';
+import type { HandFrame } from '../vision/fingerAttribution';
+import { clipTime, type Clip } from '../vision/useClipRecorder';
 
 const LEAD_S = 1.2; // seconds shown before the moment
 const TAIL_S = 0.9; // and after
+const HOLD_MS = 2000; // how long the picture freezes on the key press
 
-const KIND: Record<MomentKind, { label: string; cls: string }> = {
-  'wrong-finger': { label: 'Wrong finger', cls: 'finger' },
-  typo: { label: 'Typo', cls: 'typo' },
-  slow: { label: 'Hesitation', cls: 'slow' },
+const KIND: Record<MomentKind, { label: string; cls: string; hold: string }> = {
+  'wrong-finger': { label: 'Wrong finger', cls: 'finger', hold: 'Wrong finger' },
+  typo: { label: 'Typo', cls: 'typo', hold: 'Wrong key' },
+  slow: { label: 'Hesitation', cls: 'slow', hold: 'Pressed here' },
 };
 
 function WordContext({ word, pos }: { word: string; pos: number }) {
@@ -23,18 +25,21 @@ function WordContext({ word, pos }: { word: string; pos: number }) {
 
 interface Props {
   clip: Clip | null;
+  frames: HandFrame[];
   moments: Moment[];
   startedAt: number;
 }
 
-export function Replay({ clip, moments, startedAt }: Props) {
+export function Replay({ clip, frames, moments, startedAt }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [seekable, setSeekable] = useState(false);
   const [sel, setSel] = useState(0);
   const [slow, setSlow] = useState(true);
   const m = moments[sel];
-  const start = clip && m ? Math.max(0, (m.t - clip.startT) / 1000 - LEAD_S) : 0;
-  const end = start + LEAD_S + TAIL_S;
+  // Playing, frozen on the key press, or stopped by the user.
+  const [phase, setPhase] = useState<'play' | 'hold' | 'stopped'>('play');
+  const hit = useMemo(() => (clip && m ? clipTime(clip, frames, m.t) : 0), [clip, frames, m]);
+  const toggleRef = useRef(() => {});
 
   // Browser-recorded WebM has no seek index (duration reads as Infinity), so
   // seeking is ignored. Jumping far past the end makes the browser scan the
@@ -57,14 +62,58 @@ export function Replay({ clip, moments, startedAt }: Props) {
     };
   }, [clip]);
 
-  // Seek to the selected moment and loop that short window.
+  // Loop the moments around the key press, freezing on the press itself.
   useEffect(() => {
     const v = videoRef.current;
     if (!v || !clip || !m || !seekable) return;
-    v.currentTime = start;
+    const last = Number.isFinite(v.duration) ? v.duration - 0.02 : Infinity;
+    const press = Math.min(hit, last);
+    const start = Math.max(0, press - LEAD_S);
+    let held = false;
+    let stopped = false;
+    let timer = 0;
+    let raf = 0;
+    const play = () => {
+      stopped = false;
+      setPhase('play');
+      v.play().catch(() => {});
+    };
+    const restart = () => {
+      held = false;
+      v.currentTime = start;
+      play();
+    };
+    const watch = () => {
+      raf = requestAnimationFrame(watch);
+      if (stopped || timer || v.seeking) return;
+      if (!held && (v.currentTime >= press || v.ended)) {
+        held = true;
+        v.pause();
+        v.currentTime = press;
+        setPhase('hold');
+        timer = window.setTimeout(() => {
+          timer = 0;
+          play();
+        }, HOLD_MS);
+      } else if (held && (v.currentTime >= press + TAIL_S || v.ended || v.currentTime >= last)) restart();
+    };
+    toggleRef.current = () => {
+      if (stopped) return play();
+      stopped = true;
+      clearTimeout(timer);
+      timer = 0;
+      v.pause();
+      setPhase('stopped');
+    };
     v.playbackRate = slow ? 0.5 : 1;
-    v.play().catch(() => {});
-  }, [clip, m, start, slow, seekable]);
+    restart();
+    raf = requestAnimationFrame(watch);
+    return () => {
+      cancelAnimationFrame(raf);
+      clearTimeout(timer);
+      v.pause();
+    };
+  }, [clip, m, hit, slow, seekable]);
 
   if (!moments.length) {
     return (
@@ -82,31 +131,30 @@ export function Replay({ clip, moments, startedAt }: Props) {
       <div className="card-header">
         <h3>Replay your mistakes</h3>
         {clip && (
-          <div className="segmented">
-            <button className={slow ? 'active' : ''} onClick={() => setSlow(true)}>
-              0.5×
+          <div className="replay-controls">
+            <button className="secondary" onClick={() => toggleRef.current()}>
+              {phase === 'stopped' ? 'Play' : 'Pause'}
             </button>
-            <button className={!slow ? 'active' : ''} onClick={() => setSlow(false)}>
-              1×
-            </button>
+            <div className="segmented">
+              <button className={slow ? 'active' : ''} onClick={() => setSlow(true)}>
+                0.5×
+              </button>
+              <button className={!slow ? 'active' : ''} onClick={() => setSlow(false)}>
+                1×
+              </button>
+            </div>
           </div>
         )}
       </div>
       <div className="replay">
-        <div className="replay-stage">
+        <div className={`replay-stage ${clip && m && phase === 'hold' ? `hold ${KIND[m.kind].cls}` : ''}`}>
           {clip ? (
-            <video
-              ref={videoRef}
-              src={clip.url}
-              muted
-              playsInline
-              onTimeUpdate={(e) => {
-                const v = e.currentTarget;
-                if (seekable && (v.currentTime >= end || v.currentTime < start - 0.5)) v.currentTime = start;
-              }}
-            />
+            <>
+              <video ref={videoRef} src={clip.url} muted playsInline onClick={() => toggleRef.current()} />
+              {m && phase === 'hold' && <div className="replay-hold">{KIND[m.kind].hold}</div>}
+            </>
           ) : (
-            <div className="replay-novideo">No video was recorded (the camera wasn't running during the test).</div>
+            <div className="replay-novideo">No video was recorded for this test.</div>
           )}
           {m && (
             <div className="replay-caption">

@@ -87,6 +87,11 @@ export interface KeyboardMap {
   /** Median fit error in key widths (how well the grid matches the measurements). */
   errorKeys: number;
   aspect: number;
+  /**
+   * Added to every position. A map made from a picture marks the keycaps, but tracked
+   * fingertips sit a little above them, so they appear shifted; learned from typing.
+   */
+  offset?: Pt;
 }
 
 /**
@@ -114,6 +119,14 @@ export function buildKeyboardMap(measured: Record<string, Pt>, aspect: number): 
 /** Predicted image position of the key a character is typed on. */
 export function keyPosition(map: KeyboardMap, char: string): Pt | null {
   const k = baseKey(char);
-  if (map.measured[k]) return map.measured[k];
-  return LAYOUT[k] ? applyH(map.h, LAYOUT[k]) : null;
+  const p = map.measured[k] ?? (LAYOUT[k] ? applyH(map.h, LAYOUT[k]) : null);
+  return p && map.offset ? [p[0] + map.offset[0], p[1] + map.offset[1]] : p;
+}
+
+/** A keyboard map from a layout placed on a picture (pixels, `height` tall; `aspect` = width / height).
+ * `keys` are the exact key positions, which follow lens bend that `h` alone can't. */
+export function mapFromPicture(h: Homography, keys: Record<string, Pt>, height: number, aspect: number): KeyboardMap {
+  const scaled: Homography = [h[0] / height, h[1] / height, h[2] / height, h[3] / height, h[4] / height, h[5] / height, h[6], h[7]];
+  const measured = Object.fromEntries(Object.entries(keys).map(([k, [x, y]]): [string, Pt] => [k, [x / height, y / height]]));
+  return { h: scaled, measured, keyPitch: dist(applyH(scaled, LAYOUT.f), applyH(scaled, LAYOUT.g)), errorKeys: 0, aspect, offset: [0, 0] };
 }

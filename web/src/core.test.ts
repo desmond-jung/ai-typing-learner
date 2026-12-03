@@ -3,57 +3,21 @@ import { analyze, weakKeys } from './analysis/analyze';
 import { buildTest, DEFAULT_CONFIG, describe as describeConfig } from './typing/config';
 import { applyKey, charCounts, finishTimed, newTest, type TestState } from './typing/test';
 import { decorate, generateDrill, generateWords, parseCustom } from './typing/words';
-import { FormTracker, type FormSnapshot } from './vision/formTracker';
-import { fingerLiftMm, wristAngle, type Vec3 } from './vision/metrics';
 import { assignSides } from './vision/sides';
 
 /** Type `keys` (strings, or 'BS' for backspace / 'DW' for ctrl+backspace) with gaps in ms. */
-function type(text: string, keys: string[], gaps: number | number[] = 100, form: FormSnapshot | null = null, limit: number | null = null): TestState {
+function type(text: string, keys: string[], gaps: number | number[] = 100, limit: number | null = null): TestState {
   let s = newTest(text.split(' '), limit);
   let t = 1000;
   keys.forEach((k, i) => {
     if (i > 0) t += Array.isArray(gaps) ? gaps[i - 1] : gaps;
-    s = applyKey(s, k === 'BS' ? 'Backspace' : k === 'DW' ? 'DeleteWord' : k, t, form);
+    s = applyKey(s, k === 'BS' ? 'Backspace' : k === 'DW' ? 'DeleteWord' : k, t);
   });
   return s;
 }
 const chars = (str: string) => [...str];
 
-const zeros = (): Vec3[] => Array.from({ length: 21 }, () => [0, 0, 0] as Vec3);
-
-describe('metrics', () => {
-  it('wrist angle widens when the hand is foreshortened', () => {
-    const p = zeros();
-    p[5] = [30, -100, 0];
-    p[17] = [-30, -100, 0];
-    const neutral = wristAngle(p);
-    p[5] = [30, -50, 0];
-    p[17] = [-30, -50, 0];
-    expect(wristAngle(p)).toBeGreaterThan(neutral + 10);
-  });
-
-  it('finger lift is signed and survives mirroring', () => {
-    const w = zeros();
-    w[5] = [0.03, -0.08, 0];
-    w[17] = [-0.03, -0.07, 0];
-    for (const i of [4, 8, 12, 16, 20]) w[i] = [0, -0.15, -0.02];
-    expect(fingerLiftMm(w)).toBeCloseTo(20);
-    expect(fingerLiftMm(w.map(([x, y, z]) => [-x, y, z] as Vec3))).toBeCloseTo(20);
-  });
-
-  it('tracker calibrates then flags a bent wrist', () => {
-    const tr = new FormTracker({ calibrationFrames: 3, smoothing: 1 });
-    const img = zeros();
-    img[5] = [30, -100, 0];
-    img[17] = [-30, -100, 0];
-    for (let i = 0; i < 3; i++) expect(tr.update('Left', img, zeros()).calibrating).toBe(true);
-    expect(tr.update('Left', img, zeros()).wristBent).toBe(false);
-    const bent = zeros();
-    bent[5] = [30, -50, 0];
-    bent[17] = [-30, -50, 0];
-    expect(tr.update('Left', bent, zeros()).wristBent).toBe(true);
-  });
-
+describe('hands', () => {
   it('labels hands by on-screen position', () => {
     expect(assignSides([0.8, 0.2], true, false)).toEqual(['Left', 'Right']);
     expect(assignSides([0.8, 0.2], false, false)).toEqual(['Right', 'Left']);
@@ -111,7 +75,7 @@ describe('word-based typing', () => {
   });
 
   it('timed tests stop accepting keys after the limit', () => {
-    const s = type('aa bb cc dd', [...chars('aa bb')], 400, null, 1);
+    const s = type('aa bb cc dd', [...chars('aa bb')], 400, 1);
     expect(s.finishedAt).toBe(2000);
     expect(finishTimed(newTest(['x'], 30))).toMatchObject({ finishedAt: null }); // not started
   });
@@ -187,26 +151,9 @@ describe('analyze', () => {
     expect(a.consistency).toBeLessThanOrEqual(100);
   });
 
-  it('splits miss rate by wrist posture', () => {
-    const bent = { Left: { bent: true, highLift: false } };
-    const ok = { Left: { bent: false, highLift: false } };
-    let s = newTest(['aaaaaaaaaaaa']);
-    let t = 0;
-    const plan: [string, FormSnapshot][] = [
-      ...Array.from({ length: 6 }, () => ['a', ok] as [string, FormSnapshot]),
-      ['b', bent], ['Backspace', bent], ['a', bent], ['a', bent], ['a', bent], ['a', bent], ['a', bent], ['a', bent],
-    ];
-    for (const [k, f] of plan) s = applyKey(s, k, (t += 100), f);
-    const a = analyze(s);
-    expect(a.form!.neutral).toMatchObject({ strokes: 6, errorRate: 0 });
-    expect(a.form!.bent.strokes).toBe(7);
-    expect(a.form!.bent.errorRate).toBeCloseTo(1 / 7);
-  });
-
   it('handles an empty test', () => {
     const a = analyze(newTest(['hi']));
     expect(a.wpm).toBe(0);
     expect(a.timeline).toEqual([]);
-    expect(a.form).toBeNull();
   });
 });
