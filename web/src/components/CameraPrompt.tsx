@@ -16,9 +16,10 @@ export function CameraPrompt({ env, status, error, onEnable, onCalibrate }: Prop
     return <p className="camera-prompt">This browser can't use a camera, so finger coaching is off. Typing tests work as normal.</p>;
   }
   if (status === 'starting-camera') {
-    return <p className="camera-prompt">Allow the camera to see which finger you use for each key.</p>;
+    return <p className="camera-prompt">Starting the camera… If your browser asks, choose Allow.</p>;
   }
-  if (status === 'loading-model' || status === 'running') return <p className="camera-prompt">Starting the camera…</p>;
+  if (status === 'loading-model') return <p className="camera-prompt">Loading hand tracking… the first time can take a minute on a slow connection.</p>;
+  if (status === 'running') return <p className="camera-prompt">Almost ready…</p>;
   return (
     <p className="camera-prompt">
       <span>

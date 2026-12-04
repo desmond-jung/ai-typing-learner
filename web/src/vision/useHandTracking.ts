@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { DrawingUtils, HandLandmarker } from '@mediapipe/tasks-vision';
 import { createHandDetector, type HandDetector, type HandResult } from './handDetector';
+import { CAMERA_MESSAGES, problemFor, Watchdog, type CameraProblem } from './health';
 import { assignSides } from './sides';
 import { FrameRecorder } from './fingerAttribution';
 import type { FingerId, Hand } from '../typing/fingerMap';
@@ -16,8 +17,7 @@ interface Flash {
 import { classifyLighting, rollingConfidence, selectLargestHands, type Lighting } from './quality';
 
 export type TrackingStatus = 'off' | 'loading-model' | 'starting-camera' | 'running' | 'error';
-/** Why the camera isn't running (drives the fallback messaging). */
-export type CameraProblem = 'denied' | 'not-found' | 'ended' | 'model' | 'unsupported' | 'other';
+export type { CameraProblem };
 
 export interface TrackingOptions {
   deviceId: string | null;
@@ -59,9 +59,11 @@ export function useHandTracking(options: TrackingOptions, enabled: boolean, prel
   const [problem, setProblem] = useState<CameraProblem | null>(null);
   const [confidence, setConfidence] = useState<number | null>(null);
   const [lighting, setLighting] = useState<Lighting>('ok');
-  const fail = useCallback((kind: CameraProblem, message: string) => {
+  const [restarts, setRestarts] = useState(0); // bumps to start the camera and tracker afresh
+  const watchdog = useRef(new Watchdog());
+  const fail = useCallback((kind: keyof typeof CAMERA_MESSAGES) => {
     setProblem(kind);
-    setError(message);
+    setError(CAMERA_MESSAGES[kind]);
     setLive(false);
     setReady(false);
   }, []);
@@ -80,16 +82,24 @@ export function useHandTracking(options: TrackingOptions, enabled: boolean, prel
       (l) => !cancelled && setLandmarker(l),
       (e) => {
         loadRef.current = null; // let the next attempt retry
-        if (!cancelled && enabled) fail('model', `Could not load the hand tracking model: ${e}`);
+        console.error('Hand tracking did not load', e);
+        if (!cancelled && enabled) fail('model');
       },
     );
     return () => {
       cancelled = true;
     };
-  }, [enabled, preload]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [enabled, preload, restarts]); // eslint-disable-line react-hooks/exhaustive-deps
   const landmarkerRef = useRef<HandDetector | null>(null);
   landmarkerRef.current = landmarker;
   useEffect(() => () => landmarkerRef.current?.close(), []);
+  /** Throw the tracker away; the next start loads a fresh one. */
+  const dropTracker = useCallback(() => {
+    landmarkerRef.current?.close();
+    landmarkerRef.current = null;
+    loadRef.current = null;
+    setLandmarker(null);
+  }, []);
 
   // 2. Start the camera (restart when the chosen device changes).
   useEffect(() => {
@@ -104,6 +114,10 @@ export function useHandTracking(options: TrackingOptions, enabled: boolean, prel
     }
     let stream: MediaStream | null = null;
     let cancelled = false;
+    if (!navigator.mediaDevices?.getUserMedia) {
+      fail('other');
+      return;
+    }
     navigator.mediaDevices
       .getUserMedia({
         video: {
@@ -122,7 +136,7 @@ export function useHandTracking(options: TrackingOptions, enabled: boolean, prel
         stream = s;
         // Camera unplugged, or permission revoked mid-session.
         s.getVideoTracks()[0]?.addEventListener('ended', () => {
-          if (!cancelled) fail('ended', 'The camera disconnected. Typing still works; reconnect it to resume finger tracking.');
+          if (!cancelled) fail('ended');
         });
         const video = videoRef.current!;
         video.srcObject = s;
@@ -133,18 +147,34 @@ export function useHandTracking(options: TrackingOptions, enabled: boolean, prel
         setLive(true);
       })
       .catch((e: DOMException) => {
+        stream?.getTracks().forEach((t) => t.stop()); // don't leave the camera light on
         if (cancelled) return;
-        if (e.name === 'NotAllowedError' || e.name === 'SecurityError')
-          fail('denied', 'Camera access was blocked. Allow it from the camera icon in the address bar, then try again.');
-        else if (e.name === 'NotFoundError' || e.name === 'OverconstrainedError')
-          fail('not-found', 'No camera was found. Plug one in, or pick another camera.');
-        else fail('other', `Could not start the camera: ${e.message}`);
+        console.error('Camera did not start', e);
+        fail(problemFor(e.name));
       });
     return () => {
       cancelled = true;
       stream?.getTracks().forEach((t) => t.stop());
     };
-  }, [options.deviceId, enabled, fail]);
+  }, [options.deviceId, enabled, restarts, fail]);
+
+  // Cameras and trackers can stop without saying so: restart once, then explain.
+  const awaitingPictures = status === 'running'; // not while the person is still being asked for permission
+  useEffect(() => {
+    if (!awaitingPictures) return;
+    watchdog.current.begin(performance.now());
+    const id = window.setInterval(() => {
+      const verdict = watchdog.current.check(performance.now(), document.hidden);
+      if (verdict === 'ok') return;
+      console.warn(`No camera pictures: ${verdict}`);
+      dropTracker();
+      if (verdict === 'give-up') return fail('frozen');
+      setLive(false);
+      setReady(false);
+      setRestarts((n) => n + 1);
+    }, 1000);
+    return () => clearInterval(id);
+  }, [awaitingPictures, restarts, fail, dropTracker]);
 
   // 3. Detection + drawing loop.
   useEffect(() => {
@@ -177,10 +207,19 @@ export function useHandTracking(options: TrackingOptions, enabled: boolean, prel
       if (busy || video.readyState < 2 || video.currentTime === lastVideoTime) return;
       lastVideoTime = video.currentTime;
       busy = true;
-      const found = await landmarker.detect(video, performance.now());
-      busy = false;
-      if (found && !stopped) show(captureT, found.result, found.picture);
-      found?.done();
+      let found: Awaited<ReturnType<HandDetector['detect']>> = null;
+      try {
+        found = await landmarker.detect(video, performance.now());
+        if (found && !stopped) {
+          show(captureT, found.result, found.picture);
+          watchdog.current.progress(performance.now());
+        }
+      } catch (e) {
+        console.warn('A camera frame could not be processed', e); // the watchdog acts if they all fail
+      } finally {
+        found?.done();
+        busy = false;
+      }
     };
     const show = (captureT: number, raw: HandResult, picture: CanvasImageSource) => {
       processed++;
@@ -355,5 +394,10 @@ export function useHandTracking(options: TrackingOptions, enabled: boolean, prel
     flashesRef.current = [...flashesRef.current.filter((f) => f.finger !== finger), { finger, ok, label, until: performance.now() + 450 }];
   }, []);
 
-  return { where: landmarker?.where ?? null, videoRef, canvasRef, replayCanvasRef, status, error, hands, fps, devices, recorderRef, aspectRef, flashFinger, setKeyMap, problem, confidence, lighting, ready };
+  /** The person asked to try again: start with a fresh tracker if the old one let them down. */
+  const recover = useCallback(() => {
+    if (problem === 'frozen' || problem === 'model') dropTracker();
+  }, [problem, dropTracker]);
+
+  return { recover, where: landmarker?.where ?? null, videoRef, canvasRef, replayCanvasRef, status, error, hands, fps, devices, recorderRef, aspectRef, flashFinger, setKeyMap, problem, confidence, lighting, ready };
 }

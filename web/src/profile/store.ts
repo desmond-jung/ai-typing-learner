@@ -73,7 +73,14 @@ function write(key: string, value: unknown): boolean {
   }
 }
 
-export const loadAccount = () => read<Account | null>(ACCOUNT, null);
+// Saved data can be damaged or from an older version: check its shape before trusting it.
+const isObject = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
+const isRecord = (r: unknown): r is TestRecord => isObject(r) && typeof r.t === 'number' && typeof r.wpm === 'number' && typeof r.accuracy === 'number' && isObject(r.keys);
+
+export function loadAccount(): Account | null {
+  const a = read<unknown>(ACCOUNT, null);
+  return isObject(a) && typeof a.id === 'string' && typeof a.name === 'string' && (a.kind === 'google' || a.kind === 'device') ? (a as unknown as Account) : null;
+}
 export const loadDeviceName = () => read<string | null>(DEVICE_NAME, null);
 export function saveAccount(a: Account) {
   write(ACCOUNT, a);
@@ -81,7 +88,10 @@ export function saveAccount(a: Account) {
 }
 export const loadGoals = (id: string): Goals => ({ ...DEFAULT_GOALS, ...read<Partial<Goals>>(goalsKey(id), {}) });
 export const saveGoals = (id: string, g: Goals) => write(goalsKey(id), g);
-export const loadHistory = (id: string | null) => read<TestRecord[]>(historyKey(id ?? SIGNED_OUT), []);
+export function loadHistory(id: string | null): TestRecord[] {
+  const saved = read<unknown>(historyKey(id ?? SIGNED_OUT), []);
+  return Array.isArray(saved) ? saved.filter(isRecord) : [];
+}
 
 /** Signs in, and moves any tests taken while signed out into the profile. */
 export function signIn(a: Account) {

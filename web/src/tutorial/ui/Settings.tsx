@@ -159,7 +159,14 @@ export function SettingsPage({ onReset, state, store, onSettings, onProfile, onC
             onChange={async (e) => {
               const f = e.target.files?.[0];
               e.target.value = '';
-              if (f) setMessage((await store.import(await f.text())) ?? 'Progress loaded.');
+              if (!f) return;
+              if (f.size > 20_000_000) return setMessage("That file is too big to be a progress export.");
+              try {
+                setMessage((await store.import(await f.text())) ?? 'Progress loaded.');
+              } catch (err) {
+                console.error('Could not load progress', err);
+                setMessage("That file couldn't be loaded.");
+              }
             }} />
         </div>
         {sure && (

@@ -436,7 +436,8 @@ const PROGRESS_KEY = 'atl.practice';
 
 export function loadProgress(): ProgressMap {
   try {
-    return JSON.parse(localStorage.getItem(PROGRESS_KEY) ?? '{}');
+    const saved: unknown = JSON.parse(localStorage.getItem(PROGRESS_KEY) ?? '{}');
+    return typeof saved === 'object' && saved !== null ? (saved as ProgressMap) : {};
   } catch {
     return {};
   }

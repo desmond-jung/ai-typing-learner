@@ -650,5 +650,6 @@ button.moment:hover { background: #ebe6dc; }
 .privacy-date { margin-top: 28px !important; font-size: 13px; color: var(--text-secondary); }
 button.danger { background: var(--critical); color: #fff; }
 button.danger:hover { background: var(--bad-ink); }
-.site-footer { text-align: center; padding: 20px 0 4px; font-size: 13px; }
+.camera-trouble { display: flex; align-items: center; justify-content: space-between; gap: 12px 20px; flex-wrap: wrap; box-shadow: inset 3px 0 0 var(--warning); }
+.site-footer { display: flex; justify-content: center; gap: 20px; padding: 20px 0 4px; font-size: 13px; }
 .site-footer a { color: var(--text-secondary); }

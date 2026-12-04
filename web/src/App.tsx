@@ -24,6 +24,7 @@ import type { KeyboardMap } from './vision/keyboardMap';
 import { AccountButton, SignInDialog } from './components/Account';
 import { Profile } from './components/Profile';
 import { PrivacyPage } from './components/PrivacyPage';
+import { feedbackHref } from './profile/feedback';
 import { ErrorScreen } from './components/ErrorScreen';
 import { forgetGoogle } from './profile/google';
 import { compareWithGoals, orderForGoals } from './profile/goalTips';
@@ -104,6 +105,8 @@ const notIn = (plan: Drill[], habits: Drill[]) =>
   plan.filter((d) => !habits.some((h) => (d.pairs.length ? d.pairs : d.keys).every((x) => [...h.pairs, ...h.keys].includes(x))));
 const NO_METRICS: DrillMetrics = { strokes: 0, accuracy: null, medianMs: null, baselineMs: null, fingerPct: null, fingerN: 0 };
 
+const FEEDBACK = feedbackHref(import.meta.env.VITE_FEEDBACK_URL, import.meta.env.VITE_CONTACT_EMAIL, typeof navigator === 'undefined' ? '' : navigator.userAgent);
+
 /** Settings that change the generated text (caret style does not). */
 const textKey = (c: TestConfig) => [c.mode, c.time, c.words, c.punctuation, c.numbers, c.customText].join('|');
 
@@ -128,10 +131,12 @@ export default function App() {
   const enableCamera = useCallback(() => {
     setCamera('on');
     if (tracking.problem === null) return;
-    if (tracking.problem === 'not-found') setOptions((o) => ({ ...o, deviceId: null })); // the chosen camera is gone
+    // The chosen camera may be gone: go back to the default one.
+    if (tracking.problem === 'not-found' || tracking.problem === 'ended') setOptions((o) => ({ ...o, deviceId: null }));
+    tracking.recover();
     setRetrying(true);
     window.setTimeout(() => setRetrying(false), 80);
-  }, [tracking.problem]);
+  }, [tracking.problem, tracking.recover]);
   const [toast, setToast] = useState<{ msg: string; id: number } | null>(null);
   const showToast = useCallback((msg: string) => setToast({ msg, id: Date.now() }), []);
   useEffect(() => {
@@ -139,6 +144,10 @@ export default function App() {
     const id = window.setTimeout(() => setToast(null), 4500);
     return () => clearTimeout(id);
   }, [toast]);
+  // Say so when the camera fails: mid-test the line under the words is easy to miss.
+  useEffect(() => {
+    if (tracking.error) showToast(tracking.error);
+  }, [tracking.error, showToast]);
   const optsRef = useRef(options);
   optsRef.current = options;
   const [config, setConfig] = useState<TestConfig>(() => load(CONFIG_KEY, DEFAULT_CONFIG));
@@ -326,7 +335,8 @@ export default function App() {
   // Keep every finished test (not practice drills) for the profile page.
   useEffect(() => {
     if (!result || practiceRef.current || result.a.strokes < 10) return;
-    addTest(accountRef.current?.id ?? null, toRecord(result.a, describe(config, null), result.calibrated, Date.now(), summarise(result.test, released.current)));
+    const saved = addTest(accountRef.current?.id ?? null, toRecord(result.a, describe(config, null), result.calibrated, Date.now(), summarise(result.test, released.current)));
+    if (!saved) showToast("This test couldn't be saved: your browser's storage is full or blocked.");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [result]);
   // What keeps slowing this person down, signed in or not. Runs after the test above is saved.
@@ -630,6 +640,14 @@ export default function App() {
 
       <main className="layout">
         <div className="main-col">
+          {page === 'lessons' && tracking.status === 'error' && (
+            <div className="card camera-trouble" role="alert">
+              <span>{tracking.error}</span>
+              <button className="secondary" onClick={enableCamera}>
+                Try the camera again
+              </button>
+            </div>
+          )}
           {page === 'lessons' ? (
             <ErrorScreen inline>
               <Suspense fallback={<p className="lessons-sub">Loading lessons…</p>}>
@@ -740,6 +758,11 @@ export default function App() {
         </div>
       </main>
       <footer className="site-footer focus-hide">
+        {FEEDBACK && (
+          <a href={FEEDBACK} {...(FEEDBACK.startsWith('mailto:') ? {} : { target: '_blank', rel: 'noreferrer' })}>
+            Send feedback
+          </a>
+        )}
         <a
           href={PRIVACY_HASH}
           onClick={(e) => {

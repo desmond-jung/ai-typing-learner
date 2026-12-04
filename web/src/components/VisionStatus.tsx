@@ -20,7 +20,7 @@ export function ConfidenceBadge({ confidence }: { confidence: number | null }) {
 export function visionTips(running: boolean, hands: Hand[], lighting: Lighting, confidence: number | null): string[] {
   if (!running) return [];
   const tips: string[] = [];
-  if (lighting === 'dark') tips.push("It's quite dark. Turn on a light that shines on your hands.");
+  if (lighting === 'dark') tips.push("It's quite dark. Turn on a light that shines on your hands, and check nothing covers the lens.");
   if (lighting === 'backlit') tips.push('Very bright light is behind your hands. Avoid a window or lamp in the camera view.');
   if (hands.length === 0) tips.push('No hands in view. Point the camera down at your keyboard so both hands are in frame.');
   else if (hands.length === 1) tips.push(`Only your ${hands[0].toLowerCase()} hand is visible. Widen the view so both hands fit.`);

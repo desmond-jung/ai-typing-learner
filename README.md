@@ -95,7 +95,7 @@ Without it, the sign-in window offers a profile on this device instead. Google's
 The app is a static site. On [Vercel](https://vercel.com):
 
 1. Import the GitHub repository and set **Root Directory** to `web`. The build settings are picked up from `web/vercel.json`.
-2. Optional environment variables (see `web/.env.example`): `VITE_GOOGLE_CLIENT_ID` for Google sign-in and `VITE_CONTACT_EMAIL` for the privacy page.
+2. Optional environment variables (see `web/.env.example`): `VITE_GOOGLE_CLIENT_ID` for Google sign-in and `VITE_CONTACT_EMAIL` for the privacy page. The "Send feedback" link appears once `VITE_CONTACT_EMAIL` or `VITE_FEEDBACK_URL` (a form) is set.
 3. For Google sign-in, add the site's address to the client ID's authorised JavaScript origins.
 
 Any other host works if it serves `web/dist` over https (the camera needs it) and sends the headers in `web/vercel.json`. To try the built site with those headers locally: `npm run build && npm run preview`.

@@ -8,5 +8,12 @@ export type Job =
 export type Answer = { id: number; result: KeyboardDetection | Placement | null };
 
 const scope = self as unknown as { onmessage: (e: MessageEvent<Job>) => void; postMessage: (a: Answer) => void };
-scope.onmessage = ({ data: j }) =>
-  scope.postMessage({ id: j.id, result: j.kind === 'detect' ? detectKeyboard(j.channels, j.w, j.h, j.glyphs) : snapToKeys(j.channels, j.w, j.h, j.start) });
+scope.onmessage = ({ data: j }) => {
+  let result: Answer['result'] = null;
+  try {
+    result = j.kind === 'detect' ? detectKeyboard(j.channels, j.w, j.h, j.glyphs) : snapToKeys(j.channels, j.w, j.h, j.start);
+  } catch (e) {
+    console.error('Keyboard search failed', e); // "not found": the corners can be placed by hand
+  }
+  scope.postMessage({ id: j.id, result });
+};

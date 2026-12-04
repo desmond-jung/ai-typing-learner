@@ -20,6 +20,8 @@ export const HAND_OPTIONS = (delegate: 'GPU' | 'CPU'): HandLandmarkerOptions => 
   minTrackingConfidence: 0.5,
 });
 
+const FRAME_TIMEOUT_MS = 15_000; // a tracker that takes this long has stopped answering
+
 function inWorker(): Promise<HandDetector> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL('./handWorker.ts', import.meta.url), { type: 'module' });
@@ -28,16 +30,19 @@ function inWorker(): Promise<HandDetector> {
       worker.terminate();
       reject(new Error(why));
     };
-    const giveUp = window.setTimeout(() => fail('timed out'), 30_000);
+    const giveUp = window.setTimeout(() => fail('timed out'), 90_000); // about 12 MB to fetch the first time
+    let dead = false;
     let waiting: ((m: Extract<FromWorker, { kind: 'result' }> | null) => void) | null = null;
     worker.onerror = (e) => {
       clearTimeout(giveUp);
+      dead = true;
       waiting?.(null);
       waiting = null;
       fail(e.message);
     };
     worker.onmessage = ({ data }: MessageEvent<FromWorker>) => {
       if (data.kind === 'result') {
+        if (!waiting) data.picture.close(); // answered too late
         waiting?.(data);
         waiting = null;
         return;
@@ -47,17 +52,30 @@ function inWorker(): Promise<HandDetector> {
       resolve({
         where: 'worker',
         async detect(video, t) {
+          if (dead) return null;
           const picture = await createImageBitmap(video).catch(() => null);
           if (!picture) return null;
           const m = await new Promise<Extract<FromWorker, { kind: 'result' }> | null>((r) => {
-            waiting = r;
+            const late = window.setTimeout(() => {
+              waiting = null;
+              r(null);
+            }, FRAME_TIMEOUT_MS);
+            waiting = (answer) => {
+              clearTimeout(late);
+              r(answer);
+            };
             send({ kind: 'frame', picture, t }, [picture]);
           });
           if (m?.result) return { result: m.result, picture: m.picture, done: () => m.picture.close() };
           m?.picture.close();
           return null;
         },
-        close: () => worker.terminate(),
+        close: () => {
+          dead = true;
+          waiting?.(null);
+          waiting = null;
+          worker.terminate();
+        },
       });
     };
     send({ kind: 'load' });

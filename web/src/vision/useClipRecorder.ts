@@ -53,12 +53,19 @@ export function useClipRecorder(canvasRef: RefObject<HTMLCanvasElement | null>) 
     if (!canvas || canvas.width < 320 || typeof MediaRecorder === 'undefined' || !('captureStream' in canvas)) return;
     const mime = MIME_TYPES.find((m) => MediaRecorder.isTypeSupported(m));
     if (!mime) return;
-    const stream = canvas.captureStream(30);
-    const mr = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 2_500_000 });
-    const a: Active = { mr, stream, chunks: [], startT: performance.now(), mime };
-    mr.ondataavailable = (e) => e.data.size && a.chunks.push(e.data);
-    mr.start(1000);
-    active.current = a;
+    // Replays are an extra: a browser that can't record must not break the test.
+    let stream: MediaStream | null = null;
+    try {
+      stream = canvas.captureStream(30);
+      const mr = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 2_500_000 });
+      const a: Active = { mr, stream, chunks: [], startT: performance.now(), mime };
+      mr.ondataavailable = (e) => e.data.size && a.chunks.push(e.data);
+      mr.start(1000);
+      active.current = a;
+    } catch (e) {
+      console.warn('Replays are not available', e);
+      stream?.getTracks().forEach((t) => t.stop());
+    }
   }, [canvasRef, discard]);
 
   /** Stop and return the recording, or null if nothing was being recorded. */

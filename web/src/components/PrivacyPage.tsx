@@ -54,6 +54,7 @@ export function PrivacyPage({ onBack }: { onBack: () => void }) {
             .
           </li>
         )}
+        <li>Feedback: only if you choose to send it. We get what you write, and the browser details filled into the email unless you delete them.</li>
         <li>Nothing else. The hand tracking comes from Google's MediaPipe, which normally reports usage figures to Google; this app blocks that.</li>
       </ul>
 

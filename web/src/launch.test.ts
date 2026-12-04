@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { feedbackHref } from './profile/feedback';
 import { deleteEverything, resetSettings } from './profile/wipe';
 
 function store(keys: string[]) {
@@ -41,5 +42,16 @@ describe('hand tracking telemetry', () => {
     await fetch(new URL('https://accounts.google.com/gsi/client'));
     expect(real).toHaveBeenCalledTimes(2);
     vi.unstubAllGlobals();
+  });
+});
+
+describe('feedback link', () => {
+  it('prefers the form, falls back to email, and is left out with neither', () => {
+    expect(feedbackHref('https://forms.example/x', 'help@example.com', 'B')).toBe('https://forms.example/x');
+    const mail = feedbackHref(undefined, 'help@example.com', 'Test Browser')!;
+    expect(mail.startsWith('mailto:help@example.com?subject=')).toBe(true);
+    expect(decodeURIComponent(mail)).toContain('Browser: Test Browser');
+    expect(feedbackHref('javascript:alert(1)', undefined, 'B')).toBeNull();
+    expect(feedbackHref('', '', 'B')).toBeNull();
   });
 });

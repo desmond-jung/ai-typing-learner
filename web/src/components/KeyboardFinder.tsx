@@ -80,6 +80,12 @@ export function KeyboardFinder({ videoRef, mirror, firstPerson, recorderRef, kno
       jobs.current.get(data.id)?.(data.result);
       jobs.current.delete(data.id);
     };
+    worker.onerror = (e) => {
+      console.error('Keyboard search could not run', e.message);
+      jobs.current.forEach((resolve) => resolve(null)); // carry on to placing it by hand
+      jobs.current.clear();
+      workerRef.current = null;
+    };
     workerRef.current = worker;
     return () => worker.terminate();
   }, []);
@@ -87,10 +93,11 @@ export function KeyboardFinder({ videoRef, mirror, firstPerson, recorderRef, kno
     (shot: Shot, start?: Homography) =>
       new Promise<Answer['result']>((resolve) => {
         const id = Math.random();
+        if (!workerRef.current) return resolve(null);
         jobs.current.set(id, resolve);
         const base = { id, channels: shot.channels, w: W, h: shot.h };
         const job: Job = start ? { ...base, kind: 'snap', start } : { ...base, kind: 'detect', glyphs: (glyphs.current ??= makeGlyphs()) };
-        workerRef.current?.postMessage(job);
+        workerRef.current.postMessage(job);
       }),
     [],
   );
@@ -233,7 +240,11 @@ export function KeyboardFinder({ videoRef, mirror, firstPerson, recorderRef, kno
         if (best && !best.over && best.found.confidence >= 0.5) return place(best.shot, best.found);
         if (n >= (over ? TRIES_HANDS : TRIES)) return best ? place(best.shot, best.found) : place(shot, null);
       }
-    })();
+    })().catch((e) => {
+      console.error('Keyboard search failed', e);
+      if (!stop && lastRef.current) place(lastRef.current, null);
+      else if (!stop) setCount(null); // back to the Start button
+    });
     return () => {
       stop = true;
     };
@@ -331,10 +342,10 @@ export function KeyboardFinder({ videoRef, mirror, firstPerson, recorderRef, kno
               <span>Move your hands away</span>
             </div>
           )}
-          {!placed && count === null && !cameraReady && (
+          {!placed && !cameraReady && (
             <div className="finder-status" role="status">{cameraError ?? 'Starting the camera…'}</div>
           )}
-          {!placed && searching && (
+          {!placed && searching && cameraReady && (
             <div className="finder-status" role="status">
               {handsOver ? 'Move your hands off the keys…' : tries ? 'Still looking…' : 'Looking… this takes a few seconds.'}
             </div>
