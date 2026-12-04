@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { keyLabel, type Analysis, type KeyStat } from '../analysis/analyze';
 import type { FocusGroup, FocusItem } from '../analysis/patterns';
 import { expectedFingers, FINGER_COLORS, fingerColor, fingerLabel, type FingerId } from '../typing/fingerMap';
@@ -319,6 +319,9 @@ interface Props {
   onEnableCamera?: () => void;
   /** How well the camera saw the hands during this test. */
   vision?: { confidence: number | null; coverage: { Left: number; Right: number } } | null;
+  /** Replay orientation — same as the live camera view. */
+  mirror?: boolean;
+  firstPerson?: boolean;
 }
 
 function MissingTeaser({ onEnable }: { onEnable?: () => void }) {
@@ -374,67 +377,215 @@ function CalibrationNotice({ onCalibrate }: { onCalibrate?: () => void }) {
   );
 }
 
-export function Results({ a, label, clip, frames, startedAt, plan, progress, onPractice, calibrated = true, onCalibrate, goals = null, onSetGoals, onDownloadData, cameraOff = false, onEnableCamera, vision = null, habits = null, speedGoal = null, onPracticeHabit }: Props) {
+type ResultTab = 'overview' | 'fingers' | 'rhythm' | 'replay' | 'trends';
+
+function toPatternText(item: FocusItem): string {
+  const target = item.targets.join(' · ');
+  const finger = item.used ? `${keyLabel(item.targets[0])} with ${fingerLabel(item.used.finger)}` : null;
+  if (item.used) return `${finger} · ${item.used.times}x`;
+  if (item.wrong && item.slow) return `${target} · ${item.wrong.errors} errors · ${item.slow.ratio.toFixed(1)}x slow`;
+  if (item.wrong) return `${target} · ${item.wrong.errors}x`;
+  if (item.slow) return `${target} · ${item.slow.ratio.toFixed(1)}x slow`;
+  return target;
+}
+
+function compactWrongSummary(a: Analysis): string {
+  const wrong = a.fingers?.habits.reduce((n, h) => n + h.count, 0) ?? 0;
+  const cross = a.patterns.sameFinger.reduce((n, g) => n + g.errors, 0);
+  return `${wrong} wrong · ${cross} crossovers`;
+}
+
+function problemKeys(items: FocusItem[]): string[] {
+  const out: string[] = [];
+  for (const item of items) {
+    for (const t of item.targets) {
+      for (const c of t.toLowerCase()) {
+        if (/^[a-z;,./]$/.test(c) && !out.includes(c)) out.push(c);
+      }
+    }
+    if (out.length >= 14) break;
+  }
+  return out;
+}
+
+function HeroSummary({ a }: { a: Analysis }) {
+  const finger = a.fingers?.correctPct;
+  const fingerCorrectWpm = finger === null || finger === undefined ? null : (a.wpm * finger) / 100;
   return (
-    <section className="results">
-      <div className="tiles">
-        <div className="tile hero">
-          <div className="tile-label">wpm</div>
-          <div className="tile-value">{Math.round(a.wpm)}</div>
+    <section className="card results-hero">
+      <div className="hero-main">
+        <div>
+          <div className="tile-label">WPM</div>
+          <div className="hero-value">{Math.round(a.wpm)}</div>
         </div>
-        <div className="tile hero">
-          <div className="tile-label">accuracy</div>
-          <div className="tile-value">{Math.round(a.accuracy)}%</div>
+        <div>
+          <div className="tile-label">Key accuracy</div>
+          <div className="hero-stat">{Math.round(a.accuracy)}%</div>
         </div>
-        <div className="tile">
-          <div className="tile-label">raw</div>
-          <div className="tile-value">{Math.round(a.rawWpm)}</div>
+        <div>
+          <div className="tile-label">Finger accuracy</div>
+          <div className="hero-stat">{finger === null || finger === undefined ? '–' : `${Math.round(finger)}%`}</div>
         </div>
-        <div className="tile" title="How steady your speed was from second to second">
-          <div className="tile-label">consistency</div>
-          <div className="tile-value">{a.consistency === null ? '–' : `${Math.round(a.consistency)}%`}</div>
-        </div>
-        <div className="tile" title="correct / incorrect / extra / missed">
-          <div className="tile-label">characters</div>
-          <div className="tile-value chars">
-            <span className="c-ok">{a.chars.correct}</span>/<span className="c-bad">{a.chars.incorrect}</span>/
-            <span className="c-bad">{a.chars.extra}</span>/<span>{a.chars.missed}</span>
-          </div>
-        </div>
-        <div className="tile">
-          <div className="tile-label">time</div>
-          <div className="tile-value">{a.durationS.toFixed(1)}s</div>
+        <div>
+          <div className="tile-label">Wrong fingers</div>
+          <div className="hero-stat">{compactWrongSummary(a)}</div>
         </div>
       </div>
+      <p className="hero-sub">
+        raw {Math.round(a.rawWpm)} · consistency {a.consistency === null ? '–' : `${Math.round(a.consistency)}%`} ·{' '}
+        {fingerCorrectWpm === null ? '–' : `${Math.round(fingerCorrectWpm)} WPM finger-correct`}
+      </p>
+    </section>
+  );
+}
+
+function WhatWentWrong({ focus }: { focus: FocusGroup[] }) {
+  const items = useMemo(() => focus.flatMap((g) => g.items).slice(0, 3), [focus]);
+  const keys = useMemo(() => problemKeys(items), [items]);
+  return (
+    <section className="card quick-wrong">
+      <div className="card-header">
+        <h3>What went wrong</h3>
+      </div>
+      {items.length ? (
+        <ul className="quick-patterns">
+          {items.map((it, i) => (
+            <li key={`${it.targets.join('-')}-${i}`}>{toPatternText(it)}</li>
+          ))}
+        </ul>
+      ) : (
+        <p className="focus-none">No obvious pattern stood out in this test.</p>
+      )}
+      <div className="mini-keys" aria-label="Problem keys">
+        {keys.length ? keys.map((k) => <kbd key={k}>{keyLabel(k)}</kbd>) : <span className="focus-none">No problem keys</span>}
+      </div>
+    </section>
+  );
+}
+
+function RhythmPanel({ a }: { a: Analysis }) {
+  return (
+    <section className="card">
+      <div className="card-header">
+        <h3>Rhythm</h3>
+      </div>
+      <p className="card-sub">
+        Consistency: <strong>{a.consistency === null ? '–' : `${Math.round(a.consistency)}%`}</strong> · Overall press timing:{' '}
+        <strong>{ms(a.overallMedianMs)}</strong>
+      </p>
+      {a.slowestBigrams.length ? (
+        <ul className="quick-patterns">
+          {a.slowestBigrams.slice(0, 6).map((b) => (
+            <li key={`${b.from}-${b.to}`}>
+              {keyLabel(b.from)}→{keyLabel(b.to)} · {Math.round(b.medianMs)} ms ({b.count}x)
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="focus-none">Not enough clean transitions to show timing pairs yet.</p>
+      )}
+    </section>
+  );
+}
+
+export function Results({ a, label, clip, frames, startedAt, plan, progress, onPractice, calibrated = true, onCalibrate, goals = null, onSetGoals, onDownloadData, cameraOff = false, onEnableCamera, vision = null, habits = null, speedGoal = null, onPracticeHabit, mirror = true, firstPerson = true }: Props) {
+  const [tab, setTab] = useState<ResultTab>('overview');
+  const problemCount = Math.max(1, a.focus.reduce((n, g) => n + g.items.length, 0));
+  const showPractice = !!(plan && progress && onPractice && (plan.length > 0 || !habits?.habits.length));
+
+  return (
+    <section className="results">
+      <HeroSummary a={a} />
       <div className="test-label">
         <span>{label}</span>
         <span className="hint-inline">
           <kbd>Tab</kbd> next test · <kbd>Esc</kbd> repeat
         </span>
       </div>
+      <WhatWentWrong focus={a.focus} />
+      {showPractice && (
+        <button className="results-practice-cta" onClick={() => onPractice?.(0)}>
+          Fix these {problemCount} patterns — 5 min drill
+        </button>
+      )}
+      <div className="segmented results-tabs" role="tablist" aria-label="Result sections">
+        <button className={tab === 'overview' ? 'active' : ''} onClick={() => setTab('overview')}>
+          Overview
+        </button>
+        <button className={tab === 'fingers' ? 'active' : ''} onClick={() => setTab('fingers')}>
+          Fingers
+        </button>
+        <button className={tab === 'rhythm' ? 'active' : ''} onClick={() => setTab('rhythm')}>
+          Rhythm
+        </button>
+        <button className={tab === 'replay' ? 'active' : ''} onClick={() => setTab('replay')}>
+          Replay
+        </button>
+        <button className={tab === 'trends' ? 'active' : ''} onClick={() => setTab('trends')}>
+          Trends
+        </button>
+      </div>
 
-      <TimelineChart points={a.timeline} />
-      {onSetGoals && <GoalsCard report={goals} onSetGoals={onSetGoals} />}
-      {habits && progress && <HabitsCard report={habits} goal={speedGoal} progress={progress} onPractice={onPracticeHabit} />}
-      <WhatToWorkOn focus={a.focus} calibrated={calibrated} onCalibrate={onCalibrate} />
-      {plan && progress && onPractice && (plan.length > 0 || !habits?.habits.length) && <PracticePlanCard plan={plan} progress={progress} onStart={onPractice} />}
-      {cameraOff && !a.fingers ? (
-        <MissingTeaser onEnable={onEnableCamera} />
-      ) : (
+      {tab === 'overview' && (
         <>
-          {vision && <VisionNote vision={vision} />}
-          <WrongFingers a={a} calibrated={calibrated} onCalibrate={onCalibrate} />
+          <TimelineChart points={a.timeline} />
+          <WhatToWorkOn focus={a.focus} calibrated={calibrated} onCalibrate={onCalibrate} />
+          <div className="tiles">
+            <div className="tile" title="correct / incorrect / extra / missed">
+              <div className="tile-label">characters</div>
+              <div className="tile-value chars">
+                <span className="c-ok">{a.chars.correct}</span>/<span className="c-bad">{a.chars.incorrect}</span>/
+                <span className="c-bad">{a.chars.extra}</span>/<span>{a.chars.missed}</span>
+              </div>
+            </div>
+            <div className="tile">
+              <div className="tile-label">time</div>
+              <div className="tile-value">{a.durationS.toFixed(1)}s</div>
+            </div>
+          </div>
         </>
       )}
-      {!(cameraOff && !clip) && <Replay clip={clip} frames={frames} moments={a.moments} startedAt={startedAt} />}
-      {onDownloadData && !cameraOff && (
-        <p className="data-download">
-          Finger detection looking wrong?{' '}
-          <button className="link" onClick={onDownloadData}>
-            Download this test's tracking data
-          </button>{' '}
-          (hand positions and keystrokes only, no video) to help tune it.
-        </p>
+
+      {tab === 'fingers' && (
+        <>
+          {cameraOff && !a.fingers ? (
+            <MissingTeaser onEnable={onEnableCamera} />
+          ) : (
+            <>
+              {vision && <VisionNote vision={vision} />}
+              <WrongFingers a={a} calibrated={calibrated} onCalibrate={onCalibrate} />
+            </>
+          )}
+        </>
+      )}
+
+      {tab === 'rhythm' && <RhythmPanel a={a} />}
+
+      {tab === 'replay' && (
+        <>
+          {!(cameraOff && !clip) ? (
+            <Replay clip={clip} frames={frames} moments={a.moments} startedAt={startedAt} mirror={mirror} firstPerson={firstPerson} />
+          ) : (
+            <MissingTeaser onEnable={onEnableCamera} />
+          )}
+          {onDownloadData && !cameraOff && (
+            <p className="data-download">
+              Finger detection looking wrong?{' '}
+              <button className="link" onClick={onDownloadData}>
+                Download this test&apos;s tracking data
+              </button>{' '}
+              (hand positions and keystrokes only, no video) to help tune it.
+            </p>
+          )}
+        </>
+      )}
+
+      {tab === 'trends' && (
+        <>
+          {onSetGoals && <GoalsCard report={goals} onSetGoals={onSetGoals} />}
+          {habits && progress && <HabitsCard report={habits} goal={speedGoal} progress={progress} onPractice={onPracticeHabit} />}
+          {plan && progress && onPractice && (plan.length > 0 || !habits?.habits.length) && <PracticePlanCard plan={plan} progress={progress} onStart={onPractice} />}
+        </>
       )}
     </section>
   );

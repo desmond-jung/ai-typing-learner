@@ -13,6 +13,8 @@ interface Props {
   need: CalibrationNeed;
   onCalibrate: () => void;
   onDismissNeed: () => void;
+  /** When false, only the live picture (settings live in the side panel). */
+  chrome?: boolean;
 }
 
 const NEED = {
@@ -29,13 +31,13 @@ const TOGGLES: { key: 'showOverlay' | 'mirror' | 'firstPerson' | 'swapHands' | '
   { key: 'showKeyMap', label: 'Key map', title: 'Show where the app thinks each key is' },
 ];
 
-/** The camera picture, with its settings in a row underneath. */
-export function CameraPanel({ tracking, options, onOptions, calibrated, onDisable, need, onCalibrate, onDismissNeed }: Props) {
+/** The camera picture; settings can sit underneath or in the side panel (`chrome={false}`). */
+export function CameraPanel({ tracking, options, onOptions, calibrated, onDisable, need, onCalibrate, onDismissNeed, chrome = true }: Props) {
   const { videoRef, canvasRef, status, hands, fps, devices, confidence, lighting } = tracking;
   const tips = visionTips(status === 'running', hands, lighting, confidence);
 
   return (
-    <aside className="camera-panel" aria-label="Camera">
+    <aside className={`camera-panel${chrome ? '' : ' bare'}`} aria-label="Camera">
       <div className="video-wrap">
         <video ref={videoRef} playsInline muted className="hidden-video" />
         <canvas ref={canvasRef} className="video-canvas" />
@@ -43,7 +45,7 @@ export function CameraPanel({ tracking, options, onOptions, calibrated, onDisabl
           <ConfidenceBadge confidence={confidence} />
           <span className="fps">{fps.toFixed(0)} fps</span>
         </div>
-        {!need && (
+        {chrome && !need && (
           <button
             className="calibrate focus-hide"
             title="Let the camera find your keyboard. Do it again if you move the camera or keyboard."
@@ -54,7 +56,7 @@ export function CameraPanel({ tracking, options, onOptions, calibrated, onDisabl
         )}
         <div className="video-notes">
           <VisionTips tips={tips} />
-          {need && (
+          {chrome && need && (
             <div className="cal-need focus-hide" role="status">
               <span>{NEED[need].text}</span>
               <button onClick={(e) => { e.currentTarget.blur(); onCalibrate(); }}>Calibrate camera</button>
@@ -66,43 +68,45 @@ export function CameraPanel({ tracking, options, onOptions, calibrated, onDisabl
         </div>
       </div>
 
-      <div className="camera-controls">
-        {devices.length > 1 && (
-          <select
-            aria-label="Camera"
-            value={options.deviceId ?? ''}
-            onChange={(e) => {
-              e.currentTarget.blur(); // give the keyboard back to the typing test
-              onOptions({ ...options, deviceId: e.target.value || null });
-            }}
-          >
-            <option value="">Default camera</option>
-            {devices.map((d, i) => (
-              <option key={d.deviceId} value={d.deviceId}>
-                {d.label || `Camera ${i + 1}`}
-              </option>
+      {chrome && (
+        <div className="camera-controls">
+          {devices.length > 1 && (
+            <select
+              aria-label="Camera"
+              value={options.deviceId ?? ''}
+              onChange={(e) => {
+                e.currentTarget.blur(); // give the keyboard back to the typing test
+                onOptions({ ...options, deviceId: e.target.value || null });
+              }}
+            >
+              <option value="">Default camera</option>
+              {devices.map((d, i) => (
+                <option key={d.deviceId} value={d.deviceId}>
+                  {d.label || `Camera ${i + 1}`}
+                </option>
+              ))}
+            </select>
+          )}
+          <div className="toggles">
+            {TOGGLES.filter((t) => t.key !== 'showKeyMap' || calibrated).map((t) => (
+              <label key={t.key} title={t.title}>
+                <input
+                  type="checkbox"
+                  checked={options[t.key]}
+                  onChange={(e) => {
+                    e.currentTarget.blur();
+                    onOptions({ ...options, [t.key]: e.target.checked });
+                  }}
+                />
+                {t.label}
+              </label>
             ))}
-          </select>
-        )}
-        <div className="toggles">
-          {TOGGLES.filter((t) => t.key !== 'showKeyMap' || calibrated).map((t) => (
-            <label key={t.key} title={t.title}>
-              <input
-                type="checkbox"
-                checked={options[t.key]}
-                onChange={(e) => {
-                  e.currentTarget.blur();
-                  onOptions({ ...options, [t.key]: e.target.checked });
-                }}
-              />
-              {t.label}
-            </label>
-          ))}
+          </div>
+          <button className="link" onClick={(e) => { e.currentTarget.blur(); onDisable(); }}>
+            Turn camera off
+          </button>
         </div>
-        <button className="link" onClick={(e) => { e.currentTarget.blur(); onDisable(); }}>
-          Turn camera off
-        </button>
-      </div>
+      )}
     </aside>
   );
 }

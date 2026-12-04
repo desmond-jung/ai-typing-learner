@@ -28,9 +28,12 @@ interface Props {
   frames: HandFrame[];
   moments: Moment[];
   startedAt: number;
+  /** Match the live camera view: looking down at your own keyboard. */
+  mirror?: boolean;
+  firstPerson?: boolean;
 }
 
-export function Replay({ clip, frames, moments, startedAt }: Props) {
+export function Replay({ clip, frames, moments, startedAt, mirror = true, firstPerson = true }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [seekable, setSeekable] = useState(false);
   const [sel, setSel] = useState(0);
@@ -150,7 +153,14 @@ export function Replay({ clip, frames, moments, startedAt }: Props) {
         <div className={`replay-stage ${clip && m && phase === 'hold' ? `hold ${KIND[m.kind].cls}` : ''}`}>
           {clip ? (
             <>
-              <video ref={videoRef} src={clip.url} muted playsInline onClick={() => toggleRef.current()} />
+              <video
+                ref={videoRef}
+                src={clip.url}
+                muted
+                playsInline
+                className={[mirror && 'view-mirror', firstPerson && 'view-flip'].filter(Boolean).join(' ') || undefined}
+                onClick={() => toggleRef.current()}
+              />
               {m && phase === 'hold' && <div className="replay-hold">{KIND[m.kind].hold}</div>}
             </>
           ) : (

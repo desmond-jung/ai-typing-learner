@@ -143,7 +143,7 @@ export function Tutorial({ camera, blocked }: { camera: Camera; blocked: boolean
   else if (!profile || view.at === 'calibrate')
     body = (
       <Calibrate
-        key={settings.mode} {...shared} old={profile} again={!!state.placement} onKeysOnly={() => set({ mode: 'keys' })} onCancel={profile ? () => show({ at: 'settings' }) : null}
+        key={settings.mode} {...shared} old={profile} again={!!state.placement} onKeysOnly={() => set({ mode: 'keys' })} onCancel={profile ? home : null}
         onDone={(p, placement) => {
           store.update((x) => ({ ...x, profile: p, placement: placement ?? x.placement }));
           home();
@@ -192,8 +192,18 @@ export function Tutorial({ camera, blocked }: { camera: Camera; blocked: boolean
     );
   else
     body = (
-      <Home state={state} habits={habits} minutes={minutes} saving={store.saving} onKey={(k) => drillKey(k, 'home')} onLesson={begin}
-        onProgress={() => show({ at: 'progress' })} onSettings={() => show({ at: 'settings' })} />
+      <Home
+        state={state}
+        habits={habits}
+        minutes={minutes}
+        saving={store.saving}
+        onKey={(k) => drillKey(k, 'home')}
+        onLesson={begin}
+        onCalibrate={() => {
+          if (!camera.unsupported) set({ mode: 'camera' });
+          show({ at: 'calibrate' });
+        }}
+      />
     );
   return <div className={`tut${settings.contrast ? ' contrast' : ''}`}>{body}</div>;
 }
