@@ -23,6 +23,8 @@ import { plausible } from './vision/detectKeyboard';
 import type { KeyboardMap } from './vision/keyboardMap';
 import { AccountButton, SignInDialog } from './components/Account';
 import { Profile } from './components/Profile';
+import { PrivacyPage } from './components/PrivacyPage';
+import { ErrorScreen } from './components/ErrorScreen';
 import { forgetGoogle } from './profile/google';
 import { compareWithGoals, orderForGoals } from './profile/goalTips';
 import { current } from './profile/stats';
@@ -44,18 +46,21 @@ const PLAIN_VIEW = { showOverlay: false, showKeyMap: false };
 const ROUGH_FIT = 0.7;
 const PROFILE_HASH = '#profile';
 const LESSONS_HASH = '#lessons';
-type Page = 'test' | 'profile' | 'lessons';
+const PRIVACY_HASH = '#privacy';
+type Page = 'test' | 'profile' | 'lessons' | 'privacy';
 const deviceKey = (o: TrackingOptions) => o.deviceId ?? 'default';
 
 function pageFromHash(): Page {
   if (location.hash === PROFILE_HASH && loadAccount()) return 'profile';
   if (location.hash === LESSONS_HASH) return 'lessons';
+  if (location.hash === PRIVACY_HASH) return 'privacy';
   return 'test';
 }
 
 function hashFor(page: Page): string {
   if (page === 'profile') return PROFILE_HASH;
   if (page === 'lessons') return LESSONS_HASH;
+  if (page === 'privacy') return PRIVACY_HASH;
   return location.pathname + location.search;
 }
 
@@ -525,7 +530,7 @@ export default function App() {
         return;
       }
 
-      if (pageRef.current === 'profile' || pageRef.current === 'lessons') return; // those pages handle their own keys
+      if (pageRef.current !== 'test') return; // those pages handle their own keys
 
       if (e.key === 'Tab') {
         e.preventDefault();
@@ -581,7 +586,7 @@ export default function App() {
   const showCamera = page === 'test' && !analysis; // the lessons draw their own view of it
 
   return (
-    <div className={`app ${analysis || page === 'profile' || page === 'lessons' ? '' : 'stage'} ${page === 'lessons' ? 'wide' : ''} ${focus ? 'focus' : ''} ${cameraReady ? 'has-camera' : ''}`}>
+    <div className={`app ${analysis || page !== 'test' ? '' : 'stage'} ${page === 'lessons' ? 'wide' : ''} ${focus ? 'focus' : ''} ${cameraReady ? 'has-camera' : ''}`}>
       <header className="topbar">
         <h1 className="focus-hide">
           <a
@@ -626,27 +631,31 @@ export default function App() {
       <main className="layout">
         <div className="main-col">
           {page === 'lessons' ? (
-            <Suspense fallback={<p className="lessons-sub">Loading lessons…</p>}>
-              <Tutorial
-                blocked={finding || !!cal || signingIn}
-                camera={{
-                  recorder: tracking.recorderRef.current,
-                  aspect,
-                  fps,
-                  map: calibrated ? calibration!.map : null,
-                  board: calibration?.board ?? null,
-                  picture: tracking.replayCanvasRef,
-                  mirror: options.mirror,
-                  flip: options.firstPerson ?? true,
-                  on: cameraEnabled,
-                  ready: cameraReady,
-                  error: tracking.status === 'error' ? tracking.error : null,
-                  unsupported: env === 'unsupported',
-                  onEnable: enableCamera,
-                  onFindKeyboard: findKeyboard,
-                }}
-              />
-            </Suspense>
+            <ErrorScreen inline>
+              <Suspense fallback={<p className="lessons-sub">Loading lessons…</p>}>
+                <Tutorial
+                  blocked={finding || !!cal || signingIn}
+                  camera={{
+                    recorder: tracking.recorderRef.current,
+                    aspect,
+                    fps,
+                    map: calibrated ? calibration!.map : null,
+                    board: calibration?.board ?? null,
+                    picture: tracking.replayCanvasRef,
+                    mirror: options.mirror,
+                    flip: options.firstPerson ?? true,
+                    on: cameraEnabled,
+                    ready: cameraReady,
+                    error: tracking.status === 'error' ? tracking.error : null,
+                    unsupported: env === 'unsupported',
+                    onEnable: enableCamera,
+                    onFindKeyboard: findKeyboard,
+                  }}
+                />
+              </Suspense>
+            </ErrorScreen>
+          ) : page === 'privacy' ? (
+            <PrivacyPage onBack={goHome} />
           ) : page === 'profile' && account ? (
             <Profile
               key={account.id}
@@ -730,6 +739,19 @@ export default function App() {
           </div>
         </div>
       </main>
+      <footer className="site-footer focus-hide">
+        <a
+          href={PRIVACY_HASH}
+          onClick={(e) => {
+            if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+            e.preventDefault();
+            e.currentTarget.blur();
+            open('privacy');
+          }}
+        >
+          Privacy
+        </a>
+      </footer>
       {camera === 'ask' && page === 'test' && !signingIn && <CameraAsk onAllow={enableCamera} onDecline={() => setCamera('off')} />}
       {signingIn && <SignInDialog onAccount={enter} onClose={() => setSigningIn(false)} />}
       {finding && (

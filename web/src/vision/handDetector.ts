@@ -1,4 +1,5 @@
 // The hand tracking model, in a worker where possible and on the main thread where not.
+import './noTelemetry';
 import { FilesetResolver, HandLandmarker, type HandLandmarkerOptions, type HandLandmarkerResult } from '@mediapipe/tasks-vision';
 import type { FromWorker, ToWorker } from './handWorker';
 

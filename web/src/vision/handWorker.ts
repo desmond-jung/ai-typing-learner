@@ -1,5 +1,6 @@
 // Hand detection off the main thread, so the page and the 3D stage never wait for it.
 // Pictures only ever exist in this worker's memory and the page's: nothing is stored or sent.
+import './noTelemetry';
 import { HandLandmarker, FilesetResolver } from '@mediapipe/tasks-vision';
 import { HAND_OPTIONS, type HandResult } from './handDetector';
 

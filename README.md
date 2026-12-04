@@ -90,6 +90,18 @@ Without it, the sign-in window offers a profile on this device instead. Google's
 | Position vs motion | After calibration, the finger credited for a key press is mainly the fingertip nearest that key's position at that instant (this works even when you use the wrong finger, because the finger that pressed the key is the one on it), with motion as a tie-breaker. Without calibration it falls back to motion only, and finger results are marked as uncalibrated. |
 | Correct finger | The standard QWERTY touch-typing chart taught by most typing courses: home row `ASDF`/`JKL;`, index fingers on the `F`/`J` bumps, each finger owning a diagonal column, thumbs on space. No formal standard exists (ISO 9995 covers key layout, not fingering). `b` and `6` are taught both ways, so either index finger is accepted for them. The full mapping is in `web/src/typing/fingerMap.ts`. |
 
+## Putting it online
+
+The app is a static site. On [Vercel](https://vercel.com):
+
+1. Import the GitHub repository and set **Root Directory** to `web`. The build settings are picked up from `web/vercel.json`.
+2. Optional environment variables (see `web/.env.example`): `VITE_GOOGLE_CLIENT_ID` for Google sign-in and `VITE_CONTACT_EMAIL` for the privacy page.
+3. For Google sign-in, add the site's address to the client ID's authorised JavaScript origins.
+
+Any other host works if it serves `web/dist` over https (the camera needs it) and sends the headers in `web/vercel.json`. To try the built site with those headers locally: `npm run build && npm run preview`.
+
+The privacy page (`#privacy`, `web/src/components/PrivacyPage.tsx`) describes what the app stores and sends. Update it whenever that changes. MediaPipe's own usage reporting is blocked (`web/src/vision/noTelemetry.ts`).
+
 ## Development
 
 ```

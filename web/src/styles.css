@@ -632,3 +632,23 @@ button.moment:hover { background: #ebe6dc; }
   .habit { flex-direction: column; }
   .habit-side { flex-direction: row; align-items: center; justify-content: space-between; width: 100%; }
 }
+
+/* ---------- error screen, privacy page, footer ---------- */
+.error-screen { max-width: 520px; width: 100%; margin: 24px auto; }
+.error-screen.whole { margin-top: 12vh; }
+.error-screen h2 { margin-bottom: 8px; }
+.error-screen .actions { margin: 16px 0; }
+.error-more, .error-screen details { font-size: 13px; color: var(--text-secondary); }
+.error-screen pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.privacy-page { max-width: 68ch; width: 100%; margin: 12px auto 0; }
+.privacy-page h2 { font-size: 32px; margin: 16px 0 8px; }
+.privacy-page h3 { margin: 28px 0 6px; font-size: 17px; }
+.privacy-page p, .privacy-page li { margin: 0 0 8px; }
+.privacy-page ul { padding-left: 20px; margin: 0 0 8px; }
+.privacy-page a { color: inherit; }
+.privacy-lead { font-size: 18px; }
+.privacy-date { margin-top: 28px !important; font-size: 13px; color: var(--text-secondary); }
+button.danger { background: var(--critical); color: #fff; }
+button.danger:hover { background: var(--bad-ink); }
+.site-footer { text-align: center; padding: 20px 0 4px; font-size: 13px; }
+.site-footer a { color: var(--text-secondary); }
