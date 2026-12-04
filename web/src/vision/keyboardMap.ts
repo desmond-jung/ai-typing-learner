@@ -130,3 +130,36 @@ export function mapFromPicture(h: Homography, keys: Record<string, Pt>, height: 
   const measured = Object.fromEntries(Object.entries(keys).map(([k, [x, y]]): [string, Pt] => [k, [x / height, y / height]]));
   return { h: scaled, measured, keyPitch: dist(applyH(scaled, LAYOUT.f), applyH(scaled, LAYOUT.g)), errorKeys: 0, aspect, offset: [0, 0] };
 }
+
+/** Axis-aligned crop of the keyboard in the camera frame (fractions of width / height, 0–1).
+ * Pads enough to keep resting hands in view without the rest of the desk. */
+export function keyboardCrop(map: KeyboardMap, padKeys = 1.4): { x: number; y: number; w: number; h: number } {
+  const box: Pt[] = [
+    [-0.6 - padKeys, -0.6 - padKeys],
+    [14.6 + padKeys, -0.6 - padKeys],
+    [14.6 + padKeys, 4.6 + padKeys],
+    [-0.6 - padKeys, 4.6 + padKeys],
+  ];
+  const pts: Pt[] = box.map((p) => applyH(map.h, p));
+  for (const k of Object.keys(LAYOUT)) {
+    const p = keyPosition(map, k);
+    if (p) pts.push(p);
+  }
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const [ix, iy] of pts) {
+    const x = ix / map.aspect;
+    minX = Math.min(minX, x);
+    maxX = Math.max(maxX, x);
+    minY = Math.min(minY, iy);
+    maxY = Math.max(maxY, iy);
+  }
+  const pad = 0.03;
+  minX = Math.max(0, minX - pad);
+  minY = Math.max(0, minY - pad);
+  maxX = Math.min(1, maxX + pad);
+  maxY = Math.min(1, maxY + pad);
+  return { x: minX, y: minY, w: Math.max(0.08, maxX - minX), h: Math.max(0.08, maxY - minY) };
+}

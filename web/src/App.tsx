@@ -4,8 +4,8 @@ import { findHabits, summarise, type HabitReport } from './analysis/habits';
 import { buildPlan, drillText, evaluateDrill, loadProgress, measureDrill, recordAttempt, type Drill, type DrillMetrics, type ProgressMap } from './analysis/practice';
 import { PracticeBanner, PracticeResult } from './components/Practice';
 import { CameraPanel } from './components/CameraPanel';
-import { ConfigBar } from './components/ConfigBar';
 import { Results } from './components/Results';
+import { SidePanel } from './components/SidePanel';
 import { TypingTest } from './components/TypingTest';
 import { buildTest, DEFAULT_CONFIG, describe, moreWords, type TestConfig } from './typing/config';
 import { appendWords, applyKey, finishTimed, newTest, type TestState } from './typing/test';
@@ -30,7 +30,7 @@ import { forgetGoogle } from './profile/google';
 import { compareWithGoals, orderForGoals } from './profile/goalTips';
 import { current } from './profile/stats';
 import { addTest, DEFAULT_GOALS, loadAccount, loadDeviceName, loadGoals, loadHistory, saveAccount, saveGoals, signIn, signOut, toRecord, type Account, type Goals } from './profile/store';
-import { CameraAsk, CameraPrompt } from './components/CameraPrompt';
+import { CameraAsk } from './components/CameraPrompt';
 import { averageConfidence, currentEnvironment, handCoverage } from './vision/quality';
 import type { HandFrame } from './vision/fingerAttribution';
 
@@ -124,19 +124,21 @@ export default function App() {
   // browsers only show theirs once per site and then remember the answer.
   const [env] = useState(currentEnvironment);
   const [camera, setCamera] = useState<'ask' | 'on' | 'off'>(env === 'unsupported' ? 'off' : 'ask');
-  const [retrying, setRetrying] = useState(false);
   const cameraEnabled = camera === 'on';
-  const tracking = useHandTracking(options, cameraEnabled && !retrying, camera === 'ask');
+  const tracking = useHandTracking(options, cameraEnabled, camera === 'ask');
   const cameraReady = tracking.ready;
   const enableCamera = useCallback(() => {
+    if (tracking.problem !== null) {
+      // Dead/missing device: fall back to whatever the OS picks.
+      if (tracking.problem === 'not-found' || tracking.problem === 'ended') {
+        setOptions((o) => ({ ...o, deviceId: null }));
+      }
+      // Tear down stream/tracker so the next start is clean (fixes stuck freezes).
+      tracking.recover();
+    }
     setCamera('on');
-    if (tracking.problem === null) return;
-    // The chosen camera may be gone: go back to the default one.
-    if (tracking.problem === 'not-found' || tracking.problem === 'ended') setOptions((o) => ({ ...o, deviceId: null }));
-    tracking.recover();
-    setRetrying(true);
-    window.setTimeout(() => setRetrying(false), 80);
   }, [tracking.problem, tracking.recover]);
+  const disableCamera = useCallback(() => setCamera('off'), []);
   const [toast, setToast] = useState<{ msg: string; id: number } | null>(null);
   const showToast = useCallback((msg: string) => setToast({ msg, id: Date.now() }), []);
   useEffect(() => {
@@ -594,188 +596,222 @@ export default function App() {
   }, [saveCalibration, startNew, repeat, nextDrill, startDrill, closeCalibration, showToast, config, tracking.recorderRef, tracking.aspectRef, tracking.flashFinger]);
 
   const showCamera = page === 'test' && !analysis; // the lessons draw their own view of it
+  const onTest = page === 'test';
+  const calNeed = drift.need === 'never' && skipCal ? null : drift.need;
+  const dismissNeed = drift.need === 'never' ? () => setSkipCal(true) : drift.accept;
 
   return (
-    <div className={`app ${analysis || page !== 'test' ? '' : 'stage'} ${page === 'lessons' ? 'wide' : ''} ${focus ? 'focus' : ''} ${cameraReady ? 'has-camera' : ''}`}>
-      <header className="topbar">
-        <h1 className="focus-hide">
+    <div className={`app ${analysis || !onTest ? '' : 'stage'} ${onTest ? 'with-side' : ''} ${page === 'lessons' ? 'wide' : ''} ${focus ? 'focus' : ''} ${cameraReady ? 'has-camera' : ''}`}>
+      {onTest && (
+        <SidePanel
+          config={config}
+          onConfig={changeConfig}
+          tracking={tracking}
+          options={options}
+          onOptions={setOptions}
+          cameraOn={cameraEnabled}
+          cameraReady={cameraReady}
+          cameraStarting={cameraEnabled && !cameraReady && tracking.status !== 'error'}
+          calibrated={calibrated}
+          unsupported={env === 'unsupported'}
+          need={calNeed}
+          onEnableCamera={enableCamera}
+          onDisableCamera={disableCamera}
+          onCalibrate={findKeyboard}
+          onDismissNeed={dismissNeed}
+          onHome={goHome}
+        />
+      )}
+
+      <div className="stage-body">
+        <header className="topbar">
+          {!onTest && (
+            <h1 className="focus-hide">
+              <a
+                href="/"
+                title="Back to the typing test"
+                onClick={(e) => {
+                  if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+                  e.preventDefault();
+                  e.currentTarget.blur();
+                  goHome();
+                }}
+              >
+                Sly<span className="brand-mark">Type</span>
+              </a>
+            </h1>
+          )}
+          <div className="topbar-tools">
+            <nav className="top-nav" aria-label="Main">
+              <a
+                href={LESSONS_HASH}
+                className={page === 'lessons' ? 'active' : undefined}
+                aria-current={page === 'lessons' ? 'page' : undefined}
+                onClick={(e) => {
+                  if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+                  e.preventDefault();
+                  e.currentTarget.blur();
+                  open('lessons');
+                }}
+              >
+                Lessons
+              </a>
+            </nav>
+            <div className="focus-hide">
+              <AccountButton account={account} current={page === 'profile'} onSignIn={() => askSignIn()} onProfile={() => open('profile')} />
+            </div>
+          </div>
+        </header>
+
+        <main className="layout">
+          <div className="main-col">
+            {page === 'lessons' && tracking.status === 'error' && (
+              <div className="card camera-trouble" role="alert">
+                <span>{tracking.error}</span>
+                <button className="secondary" onClick={enableCamera}>
+                  Try the camera again
+                </button>
+              </div>
+            )}
+            {page === 'lessons' ? (
+              <ErrorScreen inline>
+                <Suspense fallback={<p className="lessons-sub">Loading lessons…</p>}>
+                  <Tutorial
+                    blocked={finding || !!cal || signingIn}
+                    camera={{
+                      recorder: tracking.recorderRef.current,
+                      aspect,
+                      fps,
+                      map: calibrated ? calibration!.map : null,
+                      board: calibration?.board ?? null,
+                      picture: tracking.replayCanvasRef,
+                      mirror: options.mirror,
+                      flip: options.firstPerson ?? true,
+                      on: cameraEnabled,
+                      ready: cameraReady,
+                      error: tracking.status === 'error' ? tracking.error : null,
+                      unsupported: env === 'unsupported',
+                      onEnable: enableCamera,
+                      onFindKeyboard: findKeyboard,
+                    }}
+                  />
+                </Suspense>
+              </ErrorScreen>
+            ) : page === 'privacy' ? (
+              <PrivacyPage onBack={goHome} />
+            ) : page === 'profile' && account ? (
+              <Profile
+                key={account.id}
+                account={account}
+                goals={goals}
+                history={past}
+                progress={progress}
+                onPractice={(plan, idx) => {
+                  open('test');
+                  startDrill({ plan, idx, source: null });
+                }}
+                onGoals={(g) => {
+                  setGoals(g);
+                  saveGoals(account.id, g);
+                }}
+                onRename={(name) => {
+                  const me = { ...account, name };
+                  setAccount(me);
+                  saveAccount(me);
+                }}
+                onSignOut={leave}
+                onBack={goHome}
+              />
+            ) : analysis && practice && drillRound ? (
+              <PracticeResult
+                drill={drillRound.drill}
+                index={practice.idx}
+                total={practice.plan.length}
+                verdict={drillRound.verdict}
+                before={drillRound.before}
+                after={drillRound.after}
+                progress={progress}
+                onRepeat={() => startDrill(practice)}
+                onNext={practice.idx + 1 < practice.plan.length ? nextDrill : null}
+                onExit={exitPractice}
+              >
+                <Results a={analysis} label={`practice · ${drillRound.drill.title}`} clip={clip?.test === test ? clip.clip : null} frames={result?.frames ?? []} startedAt={test.startedAt ?? 0} calibrated={calibrated} onCalibrate={findKeyboard} onDownloadData={downloadData} cameraOff={!cameraReady} onEnableCamera={enableCamera} vision={vision} mirror={options.mirror} firstPerson={options.firstPerson} />
+              </PracticeResult>
+            ) : analysis ? (
+              <Results
+                a={analysis}
+                label={describe(config, null)}
+                clip={clip?.test === test ? clip.clip : null} frames={result?.frames ?? []}
+                startedAt={test.startedAt ?? 0}
+                plan={plan ?? []}
+                progress={progress}
+                onPractice={(idx) => plan && startDrill({ plan, idx, source: { test, a: analysis } })}
+                calibrated={calibrated}
+                onCalibrate={findKeyboard}
+                habits={habits}
+                speedGoal={account ? goals.wpm : null}
+                onPracticeHabit={(idx) => startDrill({ plan: habitPlan, idx, source: null })}
+                goals={goalsFor}
+                onSetGoals={setGoalsFromResults}
+                onDownloadData={downloadData}
+                cameraOff={!cameraReady}
+                onEnableCamera={enableCamera}
+                vision={vision}
+                mirror={options.mirror}
+                firstPerson={options.firstPerson}
+              />
+            ) : (
+              <div className="test-col">
+                {!practice && (
+                  <div className="intro focus-hide" aria-hidden={cameraReady}>
+                    <h2>Become the fastest typist you know</h2>
+                  </div>
+                )}
+                {practice && (
+                  <PracticeBanner drill={practice.plan[practice.idx]} index={practice.idx} total={practice.plan.length} onExit={exitPractice} />
+                )}
+                <TypingTest state={test} caretStyle={config.caret} />
+              </div>
+            )}
+          </div>
+          {/* Always mounted: the camera starts behind the scenes and slides in once it has a
+              picture, and tracking keeps running off-screen while results are showing. */}
+          <div className={showCamera ? 'camera-slot' : 'camera-hidden'}>
+            <div className="camera-clip">
+              <CameraPanel
+                tracking={tracking}
+                options={options}
+                onOptions={setOptions}
+                calibrated={!!calibration}
+                onDisable={disableCamera}
+                need={calNeed}
+                onCalibrate={findKeyboard}
+                onDismissNeed={dismissNeed}
+                chrome={false}
+              />
+            </div>
+          </div>
+        </main>
+        <footer className="site-footer focus-hide">
+          {FEEDBACK && (
+            <a href={FEEDBACK} {...(FEEDBACK.startsWith('mailto:') ? {} : { target: '_blank', rel: 'noreferrer' })}>
+              Send feedback
+            </a>
+          )}
           <a
-            href="/"
-            title="Back to the typing test"
+            href={PRIVACY_HASH}
             onClick={(e) => {
-              if (e.ctrlKey || e.metaKey || e.shiftKey) return; // open in a new tab as usual
+              if (e.ctrlKey || e.metaKey || e.shiftKey) return;
               e.preventDefault();
               e.currentTarget.blur();
-              goHome();
+              open('privacy');
             }}
           >
-            <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden>
-              <rect width="26" height="26" rx="8" fill="#e8622c" />
-              <path d="M8 17.5h10" stroke="#fff" strokeWidth="2.4" strokeLinecap="round" />
-              <path d="M13 7.5v6" stroke="#fff" strokeWidth="2.4" strokeLinecap="round" />
-            </svg>
-            AI Typing Learner
+            Privacy
           </a>
-        </h1>
-        {page === 'test' && <ConfigBar config={config} onChange={changeConfig} />}
-        <div className="topbar-tools focus-hide">
-          <nav className="top-nav" aria-label="Main">
-            <a
-              href={LESSONS_HASH}
-              className={page === 'lessons' ? 'active' : undefined}
-              aria-current={page === 'lessons' ? 'page' : undefined}
-              onClick={(e) => {
-                if (e.ctrlKey || e.metaKey || e.shiftKey) return;
-                e.preventDefault();
-                e.currentTarget.blur();
-                open('lessons');
-              }}
-            >
-              Lessons
-            </a>
-          </nav>
-          <AccountButton account={account} current={page === 'profile'} onSignIn={() => askSignIn()} onProfile={() => open('profile')} />
-        </div>
-      </header>
-
-      <main className="layout">
-        <div className="main-col">
-          {page === 'lessons' && tracking.status === 'error' && (
-            <div className="card camera-trouble" role="alert">
-              <span>{tracking.error}</span>
-              <button className="secondary" onClick={enableCamera}>
-                Try the camera again
-              </button>
-            </div>
-          )}
-          {page === 'lessons' ? (
-            <ErrorScreen inline>
-              <Suspense fallback={<p className="lessons-sub">Loading lessons…</p>}>
-                <Tutorial
-                  blocked={finding || !!cal || signingIn}
-                  camera={{
-                    recorder: tracking.recorderRef.current,
-                    aspect,
-                    fps,
-                    map: calibrated ? calibration!.map : null,
-                    board: calibration?.board ?? null,
-                    picture: tracking.replayCanvasRef,
-                    mirror: options.mirror,
-                    flip: options.firstPerson ?? true,
-                    on: cameraEnabled,
-                    ready: cameraReady,
-                    error: tracking.status === 'error' ? tracking.error : null,
-                    unsupported: env === 'unsupported',
-                    onEnable: enableCamera,
-                    onFindKeyboard: findKeyboard,
-                  }}
-                />
-              </Suspense>
-            </ErrorScreen>
-          ) : page === 'privacy' ? (
-            <PrivacyPage onBack={goHome} />
-          ) : page === 'profile' && account ? (
-            <Profile
-              key={account.id}
-              account={account}
-              goals={goals}
-              history={past}
-              progress={progress}
-              onPractice={(plan, idx) => {
-                open('test');
-                startDrill({ plan, idx, source: null });
-              }}
-              onGoals={(g) => {
-                setGoals(g);
-                saveGoals(account.id, g);
-              }}
-              onRename={(name) => {
-                const me = { ...account, name };
-                setAccount(me);
-                saveAccount(me);
-              }}
-              onSignOut={leave}
-              onBack={goHome}
-            />
-          ) : analysis && practice && drillRound ? (
-            <PracticeResult
-              drill={drillRound.drill}
-              index={practice.idx}
-              total={practice.plan.length}
-              verdict={drillRound.verdict}
-              before={drillRound.before}
-              after={drillRound.after}
-              progress={progress}
-              onRepeat={() => startDrill(practice)}
-              onNext={practice.idx + 1 < practice.plan.length ? nextDrill : null}
-              onExit={exitPractice}
-            >
-              <Results a={analysis} label={`practice · ${drillRound.drill.title}`} clip={clip?.test === test ? clip.clip : null} frames={result?.frames ?? []} startedAt={test.startedAt ?? 0} calibrated={calibrated} onCalibrate={findKeyboard} onDownloadData={downloadData} cameraOff={!cameraReady} onEnableCamera={enableCamera} vision={vision} />
-            </PracticeResult>
-          ) : analysis ? (
-            <Results
-              a={analysis}
-              label={describe(config, null)}
-              clip={clip?.test === test ? clip.clip : null} frames={result?.frames ?? []}
-              startedAt={test.startedAt ?? 0}
-              plan={plan ?? []}
-              progress={progress}
-              onPractice={(idx) => plan && startDrill({ plan, idx, source: { test, a: analysis } })}
-              calibrated={calibrated}
-              onCalibrate={findKeyboard}
-              habits={habits}
-              speedGoal={account ? goals.wpm : null}
-              onPracticeHabit={(idx) => startDrill({ plan: habitPlan, idx, source: null })}
-              goals={goalsFor}
-              onSetGoals={setGoalsFromResults}
-              onDownloadData={downloadData}
-              cameraOff={!cameraReady}
-              onEnableCamera={enableCamera}
-              vision={vision}
-            />
-          ) : (
-            <div className="test-col">
-              {!practice && (
-                <div className="intro focus-hide" aria-hidden={cameraReady}>
-                  <h2>Become the fastest typist you know</h2>
-                </div>
-              )}
-              {practice && (
-                <PracticeBanner drill={practice.plan[practice.idx]} index={practice.idx} total={practice.plan.length} onExit={exitPractice} />
-              )}
-              <TypingTest state={test} caretStyle={config.caret} />
-              {!cameraReady && camera !== 'ask' && <CameraPrompt env={env} status={tracking.status} error={tracking.error} onEnable={enableCamera} onCalibrate={findKeyboard} />}
-            </div>
-          )}
-        </div>
-        {/* Always mounted: the camera starts behind the scenes and slides in once it has a
-            picture, and tracking keeps running off-screen while results are showing. */}
-        <div className={showCamera ? 'camera-slot' : 'camera-hidden'}>
-          <div className="camera-clip">
-            <CameraPanel tracking={tracking} options={options} onOptions={setOptions} calibrated={!!calibration} onDisable={() => setCamera('off')}
-              need={drift.need === 'never' && skipCal ? null : drift.need} onCalibrate={findKeyboard} onDismissNeed={drift.need === 'never' ? () => setSkipCal(true) : drift.accept} />
-          </div>
-        </div>
-      </main>
-      <footer className="site-footer focus-hide">
-        {FEEDBACK && (
-          <a href={FEEDBACK} {...(FEEDBACK.startsWith('mailto:') ? {} : { target: '_blank', rel: 'noreferrer' })}>
-            Send feedback
-          </a>
-        )}
-        <a
-          href={PRIVACY_HASH}
-          onClick={(e) => {
-            if (e.ctrlKey || e.metaKey || e.shiftKey) return;
-            e.preventDefault();
-            e.currentTarget.blur();
-            open('privacy');
-          }}
-        >
-          Privacy
-        </a>
-      </footer>
-      {camera === 'ask' && page === 'test' && !signingIn && <CameraAsk onAllow={enableCamera} onDecline={() => setCamera('off')} />}
+        </footer>
+      </div>
+      {camera === 'ask' && page === 'test' && !signingIn && <CameraAsk onAllow={enableCamera} onDecline={disableCamera} />}
       {signingIn && <SignInDialog onAccount={enter} onClose={() => setSigningIn(false)} />}
       {finding && (
         <KeyboardFinder
