@@ -178,6 +178,7 @@ export function attributeFinger(
 export class FrameRecorder {
   private ring: HandFrame[] = [];
   private recording: HandFrame[] | null = null;
+  private listeners = new Set<(f: HandFrame) => void>();
   constructor(private keepMs = 3000) {}
 
   push(frame: HandFrame) {
@@ -187,6 +188,13 @@ export class FrameRecorder {
     while (drop < this.ring.length && this.ring[drop].t < cutoff) drop++;
     if (drop) this.ring.splice(0, drop);
     this.recording?.push(frame);
+    this.listeners.forEach((cb) => cb(frame));
+  }
+
+  /** Calls back with every new frame, until the returned function is called. */
+  listen(cb: (f: HandFrame) => void): () => void {
+    this.listeners.add(cb);
+    return () => void this.listeners.delete(cb);
   }
 
   /** Start recording, keeping the recent history (frames before the first key matter). */

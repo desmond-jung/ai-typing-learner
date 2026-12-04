@@ -9,7 +9,7 @@ import {
 import { fingerColor, fingerLabel } from '../typing/fingerMap';
 
 /** Renders text with **emphasis** segments. */
-function Rich({ text }: { text: string }) {
+export function Rich({ text }: { text: string }) {
   return (
     <>
       {text.split(/(\*\*[^*]+\*\*)/).map((part, i) =>
@@ -19,17 +19,21 @@ function Rich({ text }: { text: string }) {
   );
 }
 
-const KIND_LABEL: Record<Drill['kind'], string> = {
+export const KIND_LABEL: Record<Drill['kind'], string> = {
   finger: 'Finger',
   'same-finger': 'Same finger',
   double: 'Double letters',
   confusion: 'Accuracy',
   bigram: 'Letter pair',
   keys: 'Keys',
+  position: 'Position',
+  starts: 'Word starts',
+  words: 'Words',
 };
 
-function Targets({ d }: { d: Drill }) {
-  const units = d.kind === 'confusion' ? d.keys : d.pairs.length ? d.pairs : d.keys;
+export function Targets({ d }: { d: Drill }) {
+  const units = d.words ?? (d.kind === 'confusion' && d.keys.length ? d.keys : d.pairs.length ? d.pairs : d.keys);
+  if (!units.length && !d.finger) return null;
   return (
     <span className="drill-targets">
       {d.finger && (
@@ -45,7 +49,7 @@ function Targets({ d }: { d: Drill }) {
   );
 }
 
-function Status({ id, progress }: { id: string; progress: ProgressMap }) {
+export function Status({ id, progress }: { id: string; progress: ProgressMap }) {
   const p = progress[id];
   if (!p) return <span className="drill-status">new</span>;
   if (p.streak >= MASTERED_STREAK) return <span className="drill-status good">✓ mastered</span>;
@@ -61,15 +65,15 @@ export function PracticePlanCard({ plan, progress, onStart }: { plan: Drill[]; p
   return (
     <div className="card practice-plan">
       <div className="card-header">
-        <h3>Practice plan</h3>
+        <h3>Practice from this test</h3>
         {plan.length > 0 && <button onClick={() => onStart(0)}>Start practice</button>}
       </div>
       <p className="card-sub">
-        Short drills built from this test. Each one repeats the movement you struggled with, then mixes it into real words. Pass a drill twice in a row
+        Short drills for what went wrong just now. Each one repeats the movement you struggled with, then mixes it into real words. Pass a drill twice in a row
         to master it.
       </p>
       {plan.length === 0 ? (
-        <p className="empty">Nothing to drill yet. Type a longer test so there's more to go on.</p>
+        <p className="empty">Nothing else stood out in this test.</p>
       ) : (
         <ol className="drills">
           {plan.map((d, i) => (
@@ -196,9 +200,9 @@ export function PracticeResult({
 
         <div className="before-after">
           <div>
-            <div className="tile-label">original test</div>
+            <div className="tile-label">{drill.before ? 'your recent tests' : 'original test'}</div>
             <div>
-              {pc(before.accuracy)} accurate · {ms(before.medianMs)}
+              {pc(before.accuracy)} accurate{before.medianMs !== null && <> · {ms(before.medianMs)}</>}
               {drill.finger && before.fingerN > 0 && <> · {pc(before.fingerPct)} right finger</>}
             </div>
             <div className="detail">{before.strokes} target presses</div>

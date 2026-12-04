@@ -7,6 +7,7 @@
 // It also detects a swapped Left/Right labelling (camera facing the other
 // way), which would otherwise make every finger come out on the wrong hand.
 
+import type { SeenBoard } from '../tutorial/contracts';
 import { expectedFingers, type FingerName, type Hand } from '../typing/fingerMap';
 import type { Keystroke } from '../typing/test';
 import { attributeFinger, framesBetween, tipPositionAt, type HandFrame } from './fingerAttribution';
@@ -27,6 +28,8 @@ export interface Calibration {
   createdAt: number;
   /** What the keyboard looked like, to notice later if the camera or keyboard moves. */
   look?: Look;
+  /** What kind of keyboard it is, and its colours, for the lessons. */
+  board?: SeenBoard;
 }
 
 export interface CalibrationResult {

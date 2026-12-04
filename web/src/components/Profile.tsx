@@ -1,8 +1,12 @@
 import { useMemo, useState } from 'react';
+import { findHabits } from '../analysis/habits';
+import type { Drill, ProgressMap } from '../analysis/practice';
+import { orderForGoals } from '../profile/goalTips';
 import { change, current, daysToGoal, sampleTests, streak, testsToday, weakKeys, type Metric } from '../profile/stats';
 import { GOAL_LIMITS, type Account, type Goals, type TestRecord } from '../profile/store';
 import { Avatar } from './Account';
 import { GOAL_TEXT, GoalBar } from './GoalsCard';
+import { HabitsCard } from './HabitsCard';
 import { HistoryChart } from './HistoryChart';
 
 const ENOUGH = 5; // own tests before the page opens on them instead of the sample
@@ -97,13 +101,15 @@ interface Props {
   account: Account;
   goals: Goals;
   history: TestRecord[];
+  progress: ProgressMap;
+  onPractice: (plan: Drill[], index: number) => void;
   onGoals: (g: Goals) => void;
   onRename: (name: string) => void;
   onSignOut: () => void;
   onBack: () => void;
 }
 
-export function Profile({ account, goals, history, onGoals, onRename, onSignOut, onBack }: Props) {
+export function Profile({ account, goals, history, progress, onPractice, onGoals, onRename, onSignOut, onBack }: Props) {
   const [sample, setSample] = useState(history.length < ENOUGH);
   const [metric, setMetric] = useState<Metric>('wpm');
   const [range, setRange] = useState(30);
@@ -115,6 +121,8 @@ export function Profile({ account, goals, history, onGoals, onRename, onSignOut,
   const today = testsToday(tests);
   const days = streak(tests);
   const weak = weakKeys(tests);
+  const found = useMemo(() => findHabits(tests), [tests]);
+  const habits = orderForGoals(found, goals, now);
   const shown = range ? tests.filter((r) => Date.now() - r.t < range * 86_400_000) : tests;
   const past = [...tests].reverse().slice(0, all ? undefined : FEW_ROWS);
 
@@ -252,6 +260,15 @@ export function Profile({ account, goals, history, onGoals, onRename, onSignOut,
           )}
         </div>
       </div>
+
+      {tests.length > 0 && (
+        <HabitsCard
+          report={habits}
+          goal={goals.wpm}
+          progress={sample ? {} : progress}
+          onPractice={sample ? undefined : (i) => onPractice(habits.habits.map((h) => h.drill), i)}
+        />
+      )}
 
       <div className="card">
         <div className="card-header">

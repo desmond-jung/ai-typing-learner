@@ -2,6 +2,7 @@
 
 import { expectedFingers, fingerLabel, type FingerId } from '../typing/fingerMap';
 import type { Keystroke, TestState } from '../typing/test';
+import { usualRatio, type Move } from './usual';
 
 const median = (xs: number[]): number | null => {
   if (!xs.length) return null;
@@ -236,6 +237,8 @@ export interface FocusInput {
 }
 
 const SLOW = 1.25; // 25% slower than usual
+/** Two keys on one finger take everyone longer, so a pair is only slow when it's beyond what's normal at this speed. */
+export const slowFrom = (move: Move, baselineMs: number) => SLOW * Math.max(1, usualRatio(move, baselineMs));
 const often = (errors: number, of: number) => errors >= 2 ? errors / of >= 0.1 : errors === 1 && of >= 2 && of <= 4;
 const severity = (i: FocusItem) => (i.wrong ? i.wrong.errors * (1 + i.wrong.errors / i.wrong.of) : 0) + (i.slow ? i.slow.ratio - 1 : 0);
 const worstFirst = (items: FocusItem[], max: number) => items.sort((a, b) => severity(b) - severity(a)).slice(0, max);
@@ -244,13 +247,14 @@ const pairName = (p: string) => (p[0] === p[1] ? p : `${p[0]}→${p[1]}`);
 /** Problems among letter pairs; if no single pair stands out but together they're slow, says that instead. */
 function pairItems(g: PatternGroup, baselineMs: number | null, finger?: FingerId): FocusItem[] {
   const items: FocusItem[] = [];
+  const limit = baselineMs ? slowFrom(finger ? 'same-finger' : 'double', baselineMs) : Infinity;
   for (const p of g.pairs) {
     const ratio = p.medianMs !== null && baselineMs ? p.medianMs / baselineMs : 0;
     const wrong = often(p.errors, p.count) ? { errors: p.errors, of: p.count } : undefined;
-    const slow = p.timed >= 2 && ratio >= SLOW ? { ms: p.medianMs!, ratio } : undefined;
+    const slow = p.timed >= 2 && ratio >= limit ? { ms: p.medianMs!, ratio } : undefined;
     if (wrong || slow) items.push({ targets: [pairName(p.pair)], finger, wrong, slow });
   }
-  if (!items.length && g.timed >= 3 && g.ratio !== null && g.ratio >= SLOW)
+  if (!items.length && g.timed >= 3 && g.ratio !== null && g.ratio >= limit)
     items.push({ targets: g.pairs.slice(0, 4).map((p) => pairName(p.pair)), finger, slow: { ms: g.medianMs!, ratio: g.ratio } });
   return items;
 }

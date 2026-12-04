@@ -5,8 +5,10 @@ import { expectedFingers, FINGER_COLORS, fingerColor, fingerLabel, type FingerId
 import type { HandFrame } from '../vision/fingerAttribution';
 import type { Clip } from '../vision/useClipRecorder';
 import type { Drill, ProgressMap } from '../analysis/practice';
+import type { HabitReport } from '../analysis/habits';
 import type { GoalReport } from '../profile/goalTips';
 import { GoalsCard } from './GoalsCard';
+import { HabitsCard } from './HabitsCard';
 import { PracticePlanCard } from './Practice';
 import { Replay } from './Replay';
 import { TimelineChart } from './TimelineChart';
@@ -93,7 +95,7 @@ function WhatToWorkOn({ focus, calibrated, onCalibrate }: { focus: FocusGroup[];
   return (
     <div className="card">
       <div className="card-header">
-        <h3>What to work on</h3>
+        <h3>In this test</h3>
       </div>
       {!calibrated && focus.some((g) => g.id === 'fingers' && g.items.length > 0) && <CalibrationNotice onCalibrate={onCalibrate} />}
       <div className="focus-groups">
@@ -307,6 +309,10 @@ interface Props {
   /** This test against the signed-in person's goals; null when signed out. */
   goals?: GoalReport | null;
   onSetGoals?: () => void;
+  /** What keeps coming back over many tests; everyone gets this, signed in or not. */
+  habits?: HabitReport | null;
+  speedGoal?: number | null;
+  onPracticeHabit?: (index: number) => void;
   onDownloadData?: () => void;
   /** Camera wasn't on for this test: show what it would add instead of empty finger sections. */
   cameraOff?: boolean;
@@ -368,7 +374,7 @@ function CalibrationNotice({ onCalibrate }: { onCalibrate?: () => void }) {
   );
 }
 
-export function Results({ a, label, clip, frames, startedAt, plan, progress, onPractice, calibrated = true, onCalibrate, goals = null, onSetGoals, onDownloadData, cameraOff = false, onEnableCamera, vision = null }: Props) {
+export function Results({ a, label, clip, frames, startedAt, plan, progress, onPractice, calibrated = true, onCalibrate, goals = null, onSetGoals, onDownloadData, cameraOff = false, onEnableCamera, vision = null, habits = null, speedGoal = null, onPracticeHabit }: Props) {
   return (
     <section className="results">
       <div className="tiles">
@@ -409,8 +415,9 @@ export function Results({ a, label, clip, frames, startedAt, plan, progress, onP
 
       <TimelineChart points={a.timeline} />
       {onSetGoals && <GoalsCard report={goals} onSetGoals={onSetGoals} />}
+      {habits && progress && <HabitsCard report={habits} goal={speedGoal} progress={progress} onPractice={onPracticeHabit} />}
       <WhatToWorkOn focus={a.focus} calibrated={calibrated} onCalibrate={onCalibrate} />
-      {plan && progress && onPractice && <PracticePlanCard plan={plan} progress={progress} onStart={onPractice} />}
+      {plan && progress && onPractice && (plan.length > 0 || !habits?.habits.length) && <PracticePlanCard plan={plan} progress={progress} onStart={onPractice} />}
       {cameraOff && !a.fingers ? (
         <MissingTeaser onEnable={onEnableCamera} />
       ) : (

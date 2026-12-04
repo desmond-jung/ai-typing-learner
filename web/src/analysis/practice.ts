@@ -6,6 +6,8 @@
 // test) -> analyze() -> measureDrill() before/after -> evaluateDrill() -> history.
 
 import { expectedKey, median, PAUSE_MS, type Analysis } from './analyze';
+import { slowFrom } from './patterns';
+import { usualRatio } from './usual';
 import { expectedFingers, fingerLabel, type FingerId } from '../typing/fingerMap';
 import { WORDS, type Rng } from '../typing/words';
 import type { Keystroke, TestState } from '../typing/test';
@@ -16,7 +18,11 @@ export type DrillKind =
   | 'double' // the same letter twice (oo)
   | 'confusion' // a key often missed, usually for one particular other key
   | 'bigram' // a slow letter pair on different fingers
-  | 'keys'; // fallback: generally weak keys
+  | 'keys' // fallback: generally weak keys
+  // From habits seen over many tests (habits.ts):
+  | 'position' // pairs that share a position on the keyboard
+  | 'starts' // the first letter of each word
+  | 'words'; // particular words
 
 export interface Drill {
   /** Stable across tests, so progress can be tracked: kind + target. */
@@ -31,6 +37,10 @@ export interface Drill {
   keys: string[];
   /** Letter pairs the drill targets (pair drills; confusion uses both orders). */
   pairs: string[];
+  /** Whole words the drill targets (words drills). */
+  words?: string[];
+  /** How it went over many past tests, for drills that don't come from a single one. */
+  before?: DrillMetrics;
   /** The finger that should do the work, when one does. */
   finger?: FingerId;
   goal: Goal;
@@ -90,7 +100,8 @@ export function buildPlan(a: Analysis, max = 4): Drill[] {
   }
 
   // 2. Same-finger pairs that are clearly slower than switching fingers.
-  const sf = a.patterns.sameFinger.find((g) => g.count >= 3 && g.ratio !== null && g.ratio >= 1.2);
+  const base = a.patterns.baselineMs ?? 150;
+  const sf = a.patterns.sameFinger.find((g) => g.count >= 3 && g.ratio !== null && g.ratio >= slowFrom('same-finger', base));
   if (sf) {
     const pairs = sf.pairs.filter((p) => p.count >= 1).slice(0, 3).map((p) => p.pair);
     add({
@@ -102,7 +113,7 @@ export function buildPlan(a: Analysis, max = 4): Drill[] {
       keys: [],
       pairs,
       finger: sf.finger,
-      goal: { accuracy: accuracyGoal, maxRatio: 1.25, improve: 0.15 },
+      goal: { accuracy: accuracyGoal, maxRatio: 1.1 * usualRatio('same-finger', base), improve: 0.15 },
       weight: 6 + sf.ratio!,
     });
   }
@@ -110,20 +121,21 @@ export function buildPlan(a: Analysis, max = 4): Drill[] {
   // 3. Double letters: slow or error-prone.
   const d = a.patterns.doubles;
   const dErr = d.count ? d.errors / d.count : 0;
-  if (d.count >= 3 && ((d.ratio !== null && d.ratio >= 1.2) || dErr >= 0.2)) {
+  const slowDoubles = d.ratio !== null && d.ratio >= slowFrom('double', base);
+  if (d.count >= 3 && (slowDoubles || dErr >= 0.2)) {
     const pairs = d.pairs.slice(0, 3).map((p) => p.pair);
     add({
       id: `double:${pairs.join(',')}`,
       kind: 'double',
       title: `Double letters: ${pairs.join(', ')}`,
       why:
-        d.ratio !== null && d.ratio >= 1.2
-          ? `Double letters took **${pct(d.ratio)} longer** than switching fingers.`
+        slowDoubles
+          ? `Double letters took **${pct(d.ratio!)} longer** than switching fingers.`
           : `You slipped on **${d.errors} of ${d.count}** double letters.`,
       how: `Two quick taps from the same finger, like a drum roll. Don't lift high between them.`,
       keys: [],
       pairs,
-      goal: { accuracy: accuracyGoal, maxRatio: 1.2, improve: 0.15 },
+      goal: { accuracy: accuracyGoal, maxRatio: 1.1 * Math.max(1, usualRatio('double', base)), improve: 0.15 },
       weight: 5 + (d.ratio ?? 1) + dErr * 5,
     });
   }
@@ -228,7 +240,7 @@ function isolation(d: Drill, rng: Rng): string[] {
 
 /** Real words containing the targets, weighted by how many times they appear. */
 function realWords(d: Drill, n: number, rng: Rng): string[] {
-  const targets = d.pairs.length && d.kind !== 'confusion' ? d.pairs : d.keys;
+  const targets = d.pairs.length && !(d.kind === 'confusion' && d.keys.length) ? d.pairs : d.keys;
   const weighted: string[] = [];
   for (const w of WORDS) {
     let hits = 0;
@@ -258,6 +270,23 @@ function madeUpWords(d: Drill, n: number, rng: Rng): string[] {
 
 /** The words to type for one round of a drill (~26 words). */
 export function drillText(d: Drill, rng: Rng = Math.random): string[] {
+  if (d.kind === 'starts') {
+    // Short words, so there's a new one to get to every few letters.
+    const short = WORDS.filter((w) => w.length <= 4);
+    const out: string[] = [];
+    while (out.length < 30) {
+      const w = pick(short, rng);
+      if (w !== out[out.length - 1]) out.push(w);
+    }
+    return out;
+  }
+  if (d.words?.length) {
+    const again = d.words.flatMap((w) => [w, w]);
+    const pairs = new Set(d.words.flatMap((w) => [...w].slice(1).map((c, i) => w[i] + c)));
+    const alike = shuffle(WORDS.filter((w) => !d.words!.includes(w) && [...w].slice(1).filter((c, i) => pairs.has(w[i] + c)).length >= 2), rng).slice(0, 8);
+    const each = Math.ceil(12 / d.words.length); // then each one again, between words that share letters with it
+    return [...again, ...shuffle([...Array.from({ length: each }, () => d.words!).flat(), ...alike], rng)];
+  }
   const real = realWords(d, 14, rng);
   const made = madeUpWords(d, 20 - real.length, rng);
   return [...isolation(d, rng), ...shuffle([...real, ...made], rng)];
@@ -283,7 +312,7 @@ export interface DrillMetrics {
 /** Measures how you did on exactly what a drill targets, in any test (the original or a drill round). */
 export function measureDrill(d: Drill, state: TestState, a: Analysis): DrillMetrics {
   const all = state.keystrokes;
-  const pairSet = new Set(d.kind === 'confusion' ? [] : d.pairs);
+  const pairSet = new Set(d.kind === 'confusion' && d.keys.length ? [] : d.pairs);
   const keySet = new Set(d.keys);
   let n = 0;
   let ok = 0;
@@ -294,8 +323,12 @@ export function measureDrill(d: Drill, state: TestState, a: Analysis): DrillMetr
   all.forEach((s: Keystroke, i) => {
     if (s.kind === 'backspace') return;
     let hit = false;
-    if (pairSet.size) {
-      const word = state.words[s.word] ?? '';
+    const word = state.words[s.word] ?? '';
+    if (d.kind === 'starts') {
+      hit = s.kind === 'char' && s.pos === 0 && s.word > 0;
+    } else if (d.words?.length) {
+      hit = d.words.includes(word);
+    } else if (pairSet.size) {
       hit = s.kind === 'char' && s.pos >= 1 && s.expected !== '' && pairSet.has(word.slice(s.pos - 1, s.pos + 1).toLowerCase());
     } else {
       hit = keySet.has(expectedKey(s, state.words));

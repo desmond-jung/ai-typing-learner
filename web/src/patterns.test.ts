@@ -117,9 +117,15 @@ describe('what to work on', () => {
   });
 
   it('reports a finger as a whole when its pairs are slow together but were each typed once', () => {
+    const pairs = ['rt', 'fg', 'tr'].map((pair) => ({ pair, count: 1, errors: 0, timed: 1, medianMs: 200 }));
+    const g = findFocus({ habits: [], typicalMs: 100, keys: [], patterns: { ...noPatterns, sameFinger: [{ finger: 'Left:index', count: 3, errors: 0, timed: 3, medianMs: 200, ratio: 2, pairs }] } });
+    expect(group(g, 'same-finger').items).toMatchObject([{ targets: ['r→t', 'f→g', 't→r'], finger: 'Left:index', slow: { ratio: 2 } }]);
+  });
+
+  it("doesn't call same-finger pairs slow for taking the extra time everyone needs", () => {
     const pairs = ['rt', 'fg', 'tr'].map((pair) => ({ pair, count: 1, errors: 0, timed: 1, medianMs: 150 }));
     const g = findFocus({ habits: [], typicalMs: 100, keys: [], patterns: { ...noPatterns, sameFinger: [{ finger: 'Left:index', count: 3, errors: 0, timed: 3, medianMs: 150, ratio: 1.5, pairs }] } });
-    expect(group(g, 'same-finger').items).toMatchObject([{ targets: ['r→t', 'f→g', 't→r'], finger: 'Left:index', slow: { ratio: 1.5 } }]);
+    expect(group(g, 'same-finger').items).toEqual([]);
   });
 
   it('lists letters missed or slow, with what was typed instead, but not one-off slips', () => {

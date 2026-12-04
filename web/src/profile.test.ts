@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { analyze } from './analysis/analyze';
+import { findHabits } from './analysis/habits';
 import { compareWithGoals } from './profile/goalTips';
 import { accountFromToken } from './profile/google';
 import { change, current, daysToGoal, sampleTests, streak, testsToday, weakKeys } from './profile/stats';
@@ -52,6 +53,9 @@ describe('past tests', () => {
     expect(s).toEqual(sampleTests(NOW));
     expect(s.every((r, i) => r.t <= NOW && r.accuracy <= 100 && (!i || r.t > s[i - 1].t))).toBe(true);
     expect(weakKeys(s).length).toBeGreaterThan(2);
+    const { habits, fixed } = findHabits(s);
+    expect(habits.map((h) => h.id)).toEqual(expect.arrayContaining(['to:p', 'jump:Left', 'words']));
+    expect(fixed.length).toBe(1);
   });
 });
 
@@ -69,8 +73,8 @@ describe('goal tips', () => {
     const a = analyze(s);
     const [tip] = compareWithGoals(a, s, goals({ wpm: 200 }), false).tips;
     expect(tip.title).toBe('Speed up double letters');
-    expect(tip.text).toContain('1.8 s'); // six doubles, 300 ms each
-    const faster = run(text, text);
+    expect(tip.text).toContain('1.5 s'); // six doubles, each 400 ms instead of the 143 that's normal at this speed
+    const faster = run(text, text, (c, p) => (c === p ? 143 : 100));
     expect(tip.text).toContain(`about ${Math.round(analyze(faster).wpm)} wpm`);
   });
   it('gives no tips for goals that are met or switched off, and waits for the camera', () => {

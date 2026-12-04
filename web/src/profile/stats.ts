@@ -1,5 +1,8 @@
 // Numbers for the profile page, from past tests (oldest first).
 
+import { groupsOf, type TestDetail } from '../analysis/habits';
+import { moveOf, usualRatio } from '../analysis/usual';
+import { generateWords } from '../typing/words';
 import type { TestRecord } from './store';
 
 export type Metric = 'wpm' | 'accuracy' | 'fingers';
@@ -80,10 +83,48 @@ export function weakKeys(tests: TestRecord[], max = 6): WeakKey[] {
     .slice(0, max);
 }
 
+/** Made-up typing with a few clear habits in it: P, row jumps and two words, and double letters until they got fixed. */
+function sampleDetail(ms: number, day: number, rnd: () => number): TestDetail {
+  const d: TestDetail = { base: Math.round(ms), pairs: {}, words: {}, errors: 0, errorMs: 0, overlap: 0.18 + 0.1 * (1 - day / 29) };
+  const noise = () => (rnd() + rnd() + rnd() - 1.5) * 0.7;
+  const slow = (p: string, word: string) =>
+    (p[1] === 'p' && p[0] !== 'p' && p[0] !== ' ' ? 1.65 : 1) *
+    (groupsOf(p).includes('jump:Left') ? 1.55 : 1) *
+    (p[0] === p[1] && day > 10 ? 1.7 : 1) *
+    (['because', 'through', 'people', 'between'].includes(word) ? 1.6 : 1);
+  generateWords(45, undefined, rnd).forEach((word, i) => {
+    const w = word.length > 2 ? (d.words[word] ??= [0, 0, 0, 0]) : [0, 0, 0, 0];
+    w[0]++;
+    [...word].forEach((c, j) => {
+      if (!i && !j) return;
+      const pair = (j ? word[j - 1] : ' ') + c;
+      const t = (d.pairs[pair] ??= [0, 0, 0, 0]);
+      t[0]++;
+      if (rnd() < (c === 'b' ? 0.14 : 0.03)) {
+        t[1]++;
+        w[1] = Math.min(w[0], w[1] + 1);
+        d.errors++;
+        d.errorMs += Math.round(ms * 4);
+        return;
+      }
+      const r = Math.round(100 * (Math.log(usualRatio(moveOf(pair), ms) * slow(pair, word)) + noise()));
+      t[2]++;
+      t[3] += r;
+      if (j) {
+        w[2]++;
+        w[3] += r;
+      }
+    });
+  });
+  return d;
+}
+
 /** Made-up tests over the past month, to show what the page looks like before there are real ones. */
 export function sampleTests(now = Date.now()): TestRecord[] {
   let seed = 42;
   const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  let seed2 = 7;
+  const rnd2 = () => (seed2 = (seed2 * 16807) % 2147483647) / 2147483647;
   const wobble = (by: number) => (rnd() + rnd() - 1) * by;
   const round = (x: number) => Math.round(x * 10) / 10;
   const slow: Record<string, number> = { q: 1.7, z: 1.6, x: 1.5, p: 1.35, b: 1.3 };
@@ -110,6 +151,7 @@ export function sampleTests(now = Date.now()): TestRecord[] {
         fingers: round(Math.min(100, 70 + 14 * p + wobble(6))),
         durationS: 30 + Math.round(rnd() * 25),
         keys,
+        detail: sampleDetail(ms * 0.85, day, rnd2),
       });
     }
   }

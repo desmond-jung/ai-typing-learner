@@ -1,6 +1,9 @@
 // How one test compares with your goals, and what in it would close the gap fastest.
 
 import { keyLabel, type Analysis } from '../analysis/analyze';
+import type { HabitReport } from '../analysis/habits';
+import { slowFrom } from '../analysis/patterns';
+import { usualRatio, type Move } from '../analysis/usual';
 import { fingerLabel } from '../typing/fingerMap';
 import type { TestState } from '../typing/test';
 import type { Goals } from './store';
@@ -34,10 +37,10 @@ interface Loss {
 /** Time this test lost to each thing, compared with your own usual speed in it. */
 function timeLost(a: Analysis, test: TestState): Loss[] {
   const base = a.patterns.baselineMs;
-  const slowPairs = (g: { pairs: { pair: string; medianMs: number | null; timed: number }[] }) =>
+  const slowPairs = (move: Move, g: { pairs: { pair: string; medianMs: number | null; timed: number }[] }) =>
     base === null
       ? []
-      : g.pairs.filter((p) => p.medianMs !== null && p.medianMs > base * 1.25).map((p) => ({ pair: p.pair, ms: (p.medianMs! - base) * p.timed }));
+      : g.pairs.filter((p) => p.medianMs !== null && p.medianMs >= base * slowFrom(move, base)).map((p) => ({ pair: p.pair, ms: (p.medianMs! - base * Math.max(1, usualRatio(move, base))) * p.timed }));
   const sum = (xs: { ms: number }[]) => xs.reduce((n, x) => n + x.ms, 0);
   const top = (xs: { pair: string; ms: number }[]) =>
     [...xs]
@@ -45,8 +48,8 @@ function timeLost(a: Analysis, test: TestState): Loss[] {
       .slice(0, 3)
       .map((x) => x.pair)
       .join(', ');
-  const doubles = slowPairs(a.patterns.doubles);
-  const same = a.patterns.sameFinger.flatMap(slowPairs);
+  const doubles = slowPairs('double', a.patterns.doubles);
+  const same = a.patterns.sameFinger.flatMap((g) => slowPairs('same-finger', g));
   let fixing = 0; // pressing a wrong key, then deleting it
   test.keystrokes.forEach((k, i) => {
     const prev = test.keystrokes[i - 1];
@@ -57,6 +60,13 @@ function timeLost(a: Analysis, test: TestState): Loss[] {
     { title: 'Speed up double letters', what: `Double letters (${top(doubles)})`, ms: sum(doubles) },
     { title: 'Speed up same-finger pairs', what: `Letter pairs on one finger (${top(same)})`, ms: sum(same) },
   ].sort((x, y) => y.ms - x.ms);
+}
+
+/** Costliest habit first, unless the speed goal is met or not set and the accuracy goal isn't: then mistakes first. */
+export function orderForGoals(r: HabitReport, goals: Goals, now: { wpm: number | null; accuracy: number | null }): HabitReport {
+  const behind = (goal: number | null, v: number | null) => goal !== null && v !== null && Math.round(v) < goal;
+  if (behind(goals.wpm, now.wpm) || !behind(goals.accuracy, now.accuracy)) return r;
+  return { ...r, habits: [...r.habits.filter((h) => h.wrong), ...r.habits.filter((h) => !h.wrong)] };
 }
 
 export function compareWithGoals(a: Analysis, test: TestState, goals: Goals, calibrated: boolean): GoalReport {

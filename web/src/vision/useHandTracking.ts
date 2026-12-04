@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { DrawingUtils, FilesetResolver, HandLandmarker, type HandLandmarkerResult } from '@mediapipe/tasks-vision';
+import { DrawingUtils, HandLandmarker } from '@mediapipe/tasks-vision';
+import { createHandDetector, type HandDetector, type HandResult } from './handDetector';
 import { assignSides } from './sides';
 import { FrameRecorder } from './fingerAttribution';
 import type { FingerId, Hand } from '../typing/fingerMap';
@@ -35,24 +36,6 @@ export interface TrackingOptions {
 
 const COLORS = { ok: '#23b354', bad: '#e23a50', hand: '#338ced' };
 
-async function createLandmarker(): Promise<HandLandmarker> {
-  const fileset = await FilesetResolver.forVisionTasks('/mediapipe/wasm');
-  const make = (delegate: 'GPU' | 'CPU') =>
-    HandLandmarker.createFromOptions(fileset, {
-      baseOptions: { modelAssetPath: '/mediapipe/hand_landmarker.task', delegate },
-      runningMode: 'VIDEO',
-      numHands: 4, // track extra hands so we can keep the two closest when several people are in view
-      minHandDetectionConfidence: 0.7,
-      minHandPresenceConfidence: 0.5,
-      minTrackingConfidence: 0.5,
-    });
-  try {
-    return await make('GPU');
-  } catch {
-    return make('CPU');
-  }
-}
-
 /**
  * `enabled` = the user has said yes to the camera. Nothing is requested before that.
  * `preload` = load the tracking model early, so the camera view appears quickly after a yes.
@@ -68,7 +51,7 @@ export function useHandTracking(options: TrackingOptions, enabled: boolean, prel
   const aspectRef = useRef(16 / 9);
   const flashesRef = useRef<Flash[]>([]);
   const keyLabelsRef = useRef<{ k: string; p: Pt }[]>([]);
-  const [landmarker, setLandmarker] = useState<HandLandmarker | null>(null);
+  const [landmarker, setLandmarker] = useState<HandDetector | null>(null);
   const [live, setLive] = useState(false); // the camera stream is playing
   const [session, setSession] = useState(0); // bumps when a new stream starts (camera switched)
   const [ready, setReady] = useState(false); // tracked frames are on screen: safe to reveal the camera view
@@ -88,11 +71,11 @@ export function useHandTracking(options: TrackingOptions, enabled: boolean, prel
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
 
   // 1. Load the model once. A load started by `preload` is reused when the camera is enabled.
-  const loadRef = useRef<Promise<HandLandmarker> | null>(null);
+  const loadRef = useRef<Promise<HandDetector> | null>(null);
   useEffect(() => {
     if (!(enabled || preload) || landmarker) return;
     let cancelled = false;
-    loadRef.current ??= createLandmarker();
+    loadRef.current ??= createHandDetector();
     loadRef.current.then(
       (l) => !cancelled && setLandmarker(l),
       (e) => {
@@ -104,7 +87,7 @@ export function useHandTracking(options: TrackingOptions, enabled: boolean, prel
       cancelled = true;
     };
   }, [enabled, preload]); // eslint-disable-line react-hooks/exhaustive-deps
-  const landmarkerRef = useRef<HandLandmarker | null>(null);
+  const landmarkerRef = useRef<HandDetector | null>(null);
   landmarkerRef.current = landmarker;
   useEffect(() => () => landmarkerRef.current?.close(), []);
 
@@ -188,9 +171,18 @@ export function useHandTracking(options: TrackingOptions, enabled: boolean, prel
 
     // `captureT` is when the camera captured the frame (performance.now()
     // timeline) so it can be lined up with keystroke timestamps.
-    const process = (captureT: number) => {
-      if (video.readyState < 2 || video.currentTime === lastVideoTime) return;
+    let busy = false;
+    let stopped = false;
+    const process = async (captureT: number) => {
+      if (busy || video.readyState < 2 || video.currentTime === lastVideoTime) return;
       lastVideoTime = video.currentTime;
+      busy = true;
+      const found = await landmarker.detect(video, performance.now());
+      busy = false;
+      if (found && !stopped) show(captureT, found.result, found.picture);
+      found?.done();
+    };
+    const show = (captureT: number, raw: HandResult, picture: CanvasImageSource) => {
       processed++;
       const now = performance.now();
       const { mirror, swapHands, showOverlay, firstPerson } = optsRef.current;
@@ -206,20 +198,9 @@ export function useHandTracking(options: TrackingOptions, enabled: boolean, prel
         document.documentElement.style.setProperty('--cam-ar', String(w / h));
       }
 
-      let result: HandLandmarkerResult;
-      try {
-        const raw = landmarker.detectForVideo(video, now);
-        // Several people in view: keep the two largest (closest) hands.
-        const keep = selectLargestHands(raw.landmarks, 2);
-        result = {
-          ...raw,
-          landmarks: keep.map((i) => raw.landmarks[i]),
-          worldLandmarks: keep.map((i) => raw.worldLandmarks[i]),
-          handedness: keep.map((i) => raw.handedness[i] ?? []),
-        };
-      } catch {
-        return;
-      }
+      // Several people in view: keep the two largest (closest) hands.
+      const keep = selectLargestHands(raw.landmarks, 2);
+      const result: HandResult = { landmarks: keep.map((i) => raw.landmarks[i]), handedness: keep.map((i) => raw.handedness[i] ?? []) };
 
       // Lighting check (twice a second): average brightness of a tiny copy of the frame.
       if (now - lastLightCheck > 500) {
@@ -247,7 +228,7 @@ export function useHandTracking(options: TrackingOptions, enabled: boolean, prel
         ctx.translate(mirror ? w : 0, flipY ? h : 0);
         ctx.scale(mirror ? -1 : 1, flipY ? -1 : 1);
       }
-      ctx.drawImage(video, 0, 0, w, h);
+      ctx.drawImage(picture, 0, 0, w, h);
       replayCtx.drawImage(canvas, 0, 0);
       if (showOverlay) {
         result.landmarks.forEach((lm) => {
@@ -337,14 +318,16 @@ export function useHandTracking(options: TrackingOptions, enabled: boolean, prel
       process(performance.now());
     };
     if ('requestVideoFrameCallback' in video) {
+      let fired = false;
       const onFrame = (now: number, meta: VideoFrameCallbackMetadata) => {
+        fired = true;
         vfc = video.requestVideoFrameCallback(onFrame);
         const c = meta.captureTime;
         process(c !== undefined && c <= now && now - c < 500 ? c : now);
       };
       vfc = video.requestVideoFrameCallback(onFrame);
       fallbackTimer = window.setTimeout(() => {
-        if (processed === 0) {
+        if (!fired) {
           video.cancelVideoFrameCallback(vfc);
           rafLoop();
         }
@@ -353,6 +336,7 @@ export function useHandTracking(options: TrackingOptions, enabled: boolean, prel
       rafLoop();
     }
     return () => {
+      stopped = true;
       cancelAnimationFrame(raf);
       clearTimeout(fallbackTimer);
       if ('cancelVideoFrameCallback' in video) video.cancelVideoFrameCallback(vfc);
@@ -371,5 +355,5 @@ export function useHandTracking(options: TrackingOptions, enabled: boolean, prel
     flashesRef.current = [...flashesRef.current.filter((f) => f.finger !== finger), { finger, ok, label, until: performance.now() + 450 }];
   }, []);
 
-  return { videoRef, canvasRef, replayCanvasRef, status, error, hands, fps, devices, recorderRef, aspectRef, flashFinger, setKeyMap, problem, confidence, lighting, ready };
+  return { where: landmarker?.where ?? null, videoRef, canvasRef, replayCanvasRef, status, error, hands, fps, devices, recorderRef, aspectRef, flashFinger, setKeyMap, problem, confidence, lighting, ready };
 }

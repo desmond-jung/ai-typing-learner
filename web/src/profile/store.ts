@@ -2,6 +2,7 @@
 // this file is the one place to swap for a real database later.
 
 import type { Analysis } from '../analysis/analyze';
+import type { TestDetail } from '../analysis/habits';
 
 export interface Account {
   id: string;
@@ -32,14 +33,29 @@ export interface TestRecord {
   durationS: number;
   /** Per letter: times typed, times wrong, usual ms to press (null = too few to tell). */
   keys: Record<string, [number, number, number | null]>;
+  /** Letter pairs and words, for finding habits. Only the latest tests keep it (DETAILED). */
+  detail?: TestDetail;
 }
 
 const ACCOUNT = 'atl.account';
 const DEVICE_NAME = 'atl.deviceName'; // remembered across signing out
 const SIGNED_OUT = 'signed-out'; // tests taken before signing in; they join the profile afterwards
 const MAX_TESTS = 500;
+const DETAILED = 100; // about 3 KB each, and browsers give a site around 5 MB
 const goalsKey = (id: string) => `atl.goals.${id}`;
 const historyKey = (id: string) => `atl.history.${id}`;
+
+/** The history as it should be kept: the newest tests, and the bulky part of only the very newest. */
+const trim = (tests: TestRecord[], detailed = DETAILED) =>
+  tests.slice(-MAX_TESTS).map((r, i, all) => {
+    if (!r.detail || i >= all.length - detailed) return r;
+    const { detail: _, ...rest } = r;
+    void _;
+    return rest;
+  });
+/** If the browser is out of room, the detail goes before the tests do. */
+const writeHistory = (id: string | null, tests: TestRecord[]) =>
+  [DETAILED, 40, 10].some((n) => write(historyKey(id ?? SIGNED_OUT), trim(tests, n)));
 
 function read<T>(key: string, fallback: T): T {
   try {
@@ -72,8 +88,8 @@ export function signIn(a: Account) {
   saveAccount(a);
   const loose = loadHistory(null);
   if (!loose.length) return;
-  const merged = [...loadHistory(a.id), ...loose].sort((x, y) => x.t - y.t).slice(-MAX_TESTS);
-  if (write(historyKey(a.id), merged)) localStorage.removeItem(historyKey(SIGNED_OUT));
+  const merged = [...loadHistory(a.id), ...loose].sort((x, y) => x.t - y.t);
+  if (writeHistory(a.id, merged)) localStorage.removeItem(historyKey(SIGNED_OUT));
 }
 export function signOut() {
   try {
@@ -83,7 +99,7 @@ export function signOut() {
   }
 }
 
-export function toRecord(a: Analysis, label: string, calibrated: boolean, t = Date.now()): TestRecord {
+export function toRecord(a: Analysis, label: string, calibrated: boolean, t = Date.now(), detail: TestDetail | null = null): TestRecord {
   const keys: TestRecord['keys'] = {};
   for (const k of Object.values(a.keys))
     if (/^[a-z]$/.test(k.key)) keys[k.key] = [k.attempts, k.errors, k.medianMs === null ? null : Math.round(k.medianMs)];
@@ -96,6 +112,7 @@ export function toRecord(a: Analysis, label: string, calibrated: boolean, t = Da
     fingers: calibrated && a.fingers && a.fingers.correctPct !== null ? round(a.fingers.correctPct) : null,
     durationS: round(a.durationS),
     keys,
+    ...(detail && { detail }),
   };
 }
-export const addTest = (id: string | null, r: TestRecord) => write(historyKey(id ?? SIGNED_OUT), [...loadHistory(id), r].slice(-MAX_TESTS));
+export const addTest = (id: string | null, r: TestRecord) => writeHistory(id, [...loadHistory(id), r]);

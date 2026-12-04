@@ -43,11 +43,26 @@ The page opens on a typing test, centred, and a popup asks whether to use your c
    - **Tiles:** wpm, accuracy, raw wpm, consistency, and characters (correct / incorrect / extra / missed).
    - **Speed over time:** net and raw WPM each second, with error markers.
    - **Your goals** (signed in): this test against your goals, and what in it would close the gap fastest, such as the time lost to typos or double letters.
-   - **What to work on:** only what went wrong or was slow, in four groups: keys you press with the **wrong finger**, **double letters** (oo, ll), **same-finger pairs** (one finger types two letters in a row, such as e→d), and single **letters**. Each shows how often it was wrong and what you typed instead, or how much slower than usual it was (25% or more). One-off slips are left out.
+   - **What keeps slowing you down** (signed in or not, from your third test): habits that show up again and again over your last 40 tests. These are letters, movements such as jumps between rows or two keys on one finger, slow word starts, and words that trip you up. Each says how much slower it is than normal for someone at your speed, whether it's improving, roughly how many wpm it costs, and has its own practice. Habits that go away are listed as fixed.
+   - **In this test:** only what went wrong or was slow, in four groups: keys you press with the **wrong finger**, **double letters** (oo, ll), **same-finger pairs** (one finger types two letters in a row, such as e→d), and single **letters**. Each shows how often it was wrong and what you typed instead, or how much slower than usual it was (25% or more). One-off slips are left out.
    - **Wrong fingers:** the keyboard coloured by the finger you used (✕ = wrong finger, bottom strip = correct finger), next to a table of each letter, the finger you used and the finger it should be. You can also switch the keyboard to time-to-press or miss-rate heatmaps.
    - **Replay your mistakes:** short clips of the plain camera picture around each typo, wrong-finger press and big hesitation. Each one freezes for two seconds on the key press itself, then carries on and loops, in slow motion if you like. Click the picture to pause. Clips stay in memory and are discarded when you start the next test.
 
 **Keys:** `Tab` starts a new test and `Esc` repeats the same text. Settings are remembered between visits.
+
+## Lessons
+
+**Lessons** in the top bar teaches touch typing from nothing: 38 lessons in seven parts, from where to rest your hands to your own speed goal, plus four that fix stubborn habits.
+
+1. **Set-up.** One sentence about privacy before the camera is used, then: point the camera at your keyboard, check the 3D keyboard it made to match yours (type and colours; you can change both), rest your hands for two seconds so the guide hands match yours, and copy a line for 30 seconds to choose where you start. It all works without a camera too, but then only the keys are checked.
+2. **A lesson has four steps.** *Watch* the guide hands (replay, slow motion, drag to look around), *copy* them, *practise* short drills, then a *check* with no guide hands. The check usually asks for 90% right fingers over 20 presses. Miss it and you get one short drill on your worst key and one more try.
+3. **The coach only corrects what it's sure of.** A clear wrong finger gets a correction. An unclear one gets a question, or nothing, and doesn't count. If the camera loses your hands the drill pauses; after three times it offers the keyboard only.
+4. **Keys have three states:** not learned, learning (yellow) and mastered (green: passed in two separate sessions, and used in the last week). Click a yellow key for a short drill on it.
+5. **Sessions are short:** a one-minute warm-up, a lesson, a five-line recap. After 15 minutes it suggests stopping.
+
+Settings has the camera accuracy check, your own fingering, sounds, spoken keys, text size, high contrast, the speed goal, and saving or loading your progress as a file. Progress is kept in this browser (IndexedDB), separately from your profile, and never includes pictures.
+
+How it was built, and what still needs testing with real hands: [docs/AUDIT.md](docs/AUDIT.md).
 
 ## Your profile
 
@@ -87,6 +102,11 @@ npm run build
 - `src/vision/`: camera and MediaPipe hand tracking, landmark math, calibration
 - `src/typing/`: the word-based typing engine, test settings, and text generation (word list, punctuation, numbers, drills)
 - `src/analysis/`: post-test analysis
+  - `habits.ts` finds habits over many tests; `usual.ts` holds what's normal at each speed. Those averages come from a sample of the [136 Million Keystrokes](https://userinterfaces.aalto.fi/136Mkeystrokes/) dataset (Dhakal, Feit, Kristensson and Oulasvirta, CHI 2018), which is free for research and non-commercial use with attribution. Replace them, or ask the authors, before selling anything built on them.
 - `src/profile/`: sign-in, goals, past tests and the goal tips
+- `src/tutorial/`: the lessons. `contracts.ts` holds the shared types; `content/` the lessons and every sentence the coach says; `engine/` the rules (no screen, no camera); `tracking/` the link to the camera; `stage3d/` the keyboard and guide hands; `store/` saving; `ui/` the screens
 - `src/components/`: the typing test, camera panel and results UI
+- `assets/blender/`: working Blender files, not used by the app (kept locally, not in the repository)
+
+In development, `/?fake#lessons` replaces the camera with a scripted one (`window.__atlFake`) for automated tests.
 - `scripts/setup-assets.mjs`: runs automatically. It copies MediaPipe's WASM runtime and downloads the hand model into `public/mediapipe/`, so the app makes no CDN calls at runtime.
