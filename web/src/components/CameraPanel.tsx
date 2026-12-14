@@ -45,18 +45,18 @@ export function CameraPanel({ tracking, options, onOptions, calibrated, onDisabl
           <ConfidenceBadge confidence={confidence} />
           <span className="fps">{fps.toFixed(0)} fps</span>
         </div>
-        {chrome && !need && (
+        {(!calibrated || need) && (
           <button
             className="calibrate focus-hide"
             title="Let the camera find your keyboard. Do it again if you move the camera or keyboard."
             onClick={(e) => { e.currentTarget.blur(); onCalibrate(); }}
           >
-            Calibrate camera
+            {need === 'moved' || need === 'unknown' ? 'Recalibrate' : 'Calibrate camera'}
           </button>
         )}
         <div className="video-notes">
           <VisionTips tips={tips} />
-          {chrome && need && (
+          {need && (
             <div className="cal-need focus-hide" role="status">
               <span>{NEED[need].text}</span>
               <button onClick={(e) => { e.currentTarget.blur(); onCalibrate(); }}>Calibrate camera</button>

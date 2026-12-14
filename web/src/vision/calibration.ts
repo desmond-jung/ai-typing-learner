@@ -30,6 +30,19 @@ export interface Calibration {
   look?: Look;
   /** What kind of keyboard it is, and its colours, for the lessons. */
   board?: SeenBoard;
+  /** How the map was made and how sure it was, for deciding how far to trust finger results. */
+  quality?: CalibrationQuality;
+}
+
+export interface CalibrationQuality {
+  /** Found in a picture automatically, placed by hand in the picture, or from key presses. */
+  source: 'detected' | 'manual' | 'keys';
+  /** 0..1 for an automatic find; null otherwise. */
+  confidence: number | null;
+  /** Keys that lined up with something in the picture (of 46), for a picture. */
+  matched: number | null;
+  /** Grid fit error in key widths, for key presses. */
+  errorKeys: number | null;
 }
 
 export interface CalibrationResult {
@@ -81,7 +94,9 @@ export function buildCalibration(samples: CalSample[], frames: HandFrame[], aspe
 
   const map = Object.keys(measured).length >= 6 ? buildKeyboardMap(measured, aspect) : null;
   return {
-    calibration: map ? { map, keys: Object.keys(measured).length, createdAt: Date.now() } : null,
+    calibration: map
+      ? { map, keys: Object.keys(measured).length, createdAt: Date.now(), quality: { source: 'keys', confidence: null, matched: null, errorKeys: map.errorKeys } }
+      : null,
     swapped,
     errorKeys: map ? map.errorKeys : null,
   };

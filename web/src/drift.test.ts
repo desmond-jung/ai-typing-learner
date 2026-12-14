@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { judge, matchParts, takeLook } from './vision/drift';
 import { applyH, LAYOUT, mapFromPicture, type Homography } from './vision/keyboardMap';
+import { shouldFlag } from './vision/useDriftCheck';
 
 const W = 640;
 const H = 360;
@@ -40,5 +41,35 @@ describe('noticing that the camera or keyboard moved', () => {
     const p = picture(0.5, 0);
     expect(check(p, ([, y]) => y * H > 110 + 2 * KEY)).toBe('moved');
     expect(check(p, () => true)).toBe('unclear');
+  });
+});
+
+describe('harder drift cases', () => {
+  it('notices the keyboard is gone even with a hand still in the picture', () => {
+    const hand = ([x, y]: [number, number]) => x * H > 500 && y * H > 200; // a hand on the mouse, bottom right
+    expect(check(picture(0, 0, 1, false), hand)).toBe('lost');
+  });
+  it('notices a board pushed partly out of the picture', () => {
+    expect(['moved', 'lost']).toContain(check(picture(-3, 0)));
+  });
+  it('stays calm about a darker or brighter room', () => {
+    for (const light of [0.4, 1.5]) expect(check(picture(0, 0, light))).not.toBe('moved');
+  });
+  it('says nothing under hands covering the whole keyboard', () => {
+    expect(check(picture(1, 0), () => true)).toBe('unclear');
+  });
+});
+
+describe('when to raise the "moved" flag', () => {
+  it('needs a few bad checks in a row, not one odd picture', () => {
+    expect(shouldFlag(['moved'], false)).toBe(false);
+    expect(shouldFlag(['moved', 'moved'], false)).toBe(false);
+    expect(shouldFlag(['moved', 'lost', 'moved'], false)).toBe(true);
+    expect(shouldFlag(['moved', 'ok', 'moved', 'moved'], false)).toBe(false);
+  });
+  it('after "It looks fine", only speaks up if the keyboard is plainly gone', () => {
+    expect(shouldFlag(['moved', 'moved', 'moved', 'moved', 'moved', 'moved'], true)).toBe(false);
+    expect(shouldFlag(['lost', 'lost', 'lost'], true)).toBe(false);
+    expect(shouldFlag(['lost', 'lost', 'lost', 'lost', 'lost', 'lost'], true)).toBe(true);
   });
 });

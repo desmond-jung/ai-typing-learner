@@ -4,6 +4,7 @@ import type { FocusGroup, FocusItem } from '../analysis/patterns';
 import { expectedFingers, FINGER_COLORS, fingerColor, fingerLabel, type FingerId } from '../typing/fingerMap';
 import type { HandFrame } from '../vision/fingerAttribution';
 import type { Clip } from '../vision/useClipRecorder';
+import type { ReadyLevel } from '../vision/readiness';
 import type { Drill, ProgressMap } from '../analysis/practice';
 import type { HabitReport } from '../analysis/habits';
 import type { GoalReport } from '../profile/goalTips';
@@ -45,11 +46,15 @@ const tipAt = (e: React.MouseEvent, lines: string[]): Tip => {
 };
 
 const FOCUS: Record<FocusGroup['id'], { title: string; hint: string; none: string }> = {
-  fingers: { title: 'Wrong finger', hint: 'keys you press with the wrong finger', none: 'No wrong-finger habits.' },
-  doubles: { title: 'Double letters', hint: 'the same letter twice in a row', none: 'None in this test.' },
-  'same-finger': { title: 'Same-finger pairs', hint: 'one finger types two different letters in a row', none: 'None in this test.' },
-  letters: { title: 'Letters', hint: 'single keys you miss or are slow to reach', none: 'None in this test.' },
+  fingers: { title: 'Wrong finger', hint: 'Keys you press with the wrong finger', none: 'No wrong-finger habits.' },
+  doubles: { title: 'Double letters', hint: 'The same letter twice in a row — easy to rush or stumble', none: '✓ Nothing stood out.' },
+  'same-finger': { title: 'Same-finger pairs', hint: 'One finger types two different letters in a row', none: '✓ Nothing stood out.' },
+  letters: { title: 'Misses & slow keys', hint: 'Letters you mistyped or reached slower than usual', none: '✓ Nothing stood out.' },
 };
+
+/** Finger sections need a camera on the test; the rest are pure typing patterns. */
+const NEEDS_CAMERA: FocusGroup['id'][] = ['fingers', 'same-finger'];
+const TYPING_FOCUS: FocusGroup['id'][] = ['letters', 'doubles'];
 
 function FocusRow({ item }: { item: FocusItem }) {
   const { wrong, slow, used, finger } = item;
@@ -91,29 +96,76 @@ function FocusRow({ item }: { item: FocusItem }) {
   );
 }
 
-function WhatToWorkOn({ focus, calibrated, onCalibrate }: { focus: FocusGroup[]; calibrated: boolean; onCalibrate?: () => void }) {
+function CameraNeeded({ onEnable }: { onEnable?: () => void }) {
+  return (
+    <div className="focus-camera-need">
+      <p className="focus-none">Enable the camera on your next test to see this.</p>
+      {onEnable && (
+        <button type="button" className="link" onClick={onEnable}>
+          Enable camera
+        </button>
+      )}
+    </div>
+  );
+}
+
+function WhatToWorkOn({
+  focus,
+  level,
+  reasons,
+  onCalibrate,
+  cameraOff,
+  onEnableCamera,
+}: {
+  focus: FocusGroup[];
+  level: ReadyLevel;
+  reasons: string[];
+  onCalibrate?: () => void;
+  cameraOff: boolean;
+  onEnableCamera?: () => void;
+}) {
+  const byId = Object.fromEntries(focus.map((g) => [g.id, g])) as Record<FocusGroup['id'], FocusGroup | undefined>;
+  // Without a camera, lead with mistypes / doubles; finger sections become a prompt.
+  const order = cameraOff ? [...TYPING_FOCUS, ...NEEDS_CAMERA] : [...NEEDS_CAMERA, ...TYPING_FOCUS];
+
   return (
     <div className="card">
       <div className="card-header">
-        <h3>In this test</h3>
+        <h3>{cameraOff ? 'Patterns in this test' : 'In this test'}</h3>
       </div>
-      {!calibrated && focus.some((g) => g.id === 'fingers' && g.items.length > 0) && <CalibrationNotice onCalibrate={onCalibrate} />}
+      {cameraOff && (
+        <p className="card-sub">
+          Without the camera, we highlight mistypes, slow keys, doubles, and rhythm. Turn it on next time for wrong-finger and same-finger feedback.
+        </p>
+      )}
+      {level !== 'ready' && !cameraOff && focus.some((g) => NEEDS_CAMERA.includes(g.id) && g.items.length > 0) && (
+        <CalibrationNotice level={level} reasons={reasons} onCalibrate={onCalibrate} />
+      )}
       <div className="focus-groups">
-        {focus.map((g) => (
-          <section key={g.id}>
-            <h4>{FOCUS[g.id].title}</h4>
-            <p className="focus-hint">{FOCUS[g.id].hint}</p>
-            {g.items.length ? (
-              <ul>
-                {g.items.map((item) => (
-                  <FocusRow key={item.targets.join()} item={item} />
-                ))}
-              </ul>
-            ) : (
-              <p className="focus-none">{g.seen && g.id !== 'fingers' ? '✓ Nothing stood out.' : FOCUS[g.id].none}</p>
-            )}
-          </section>
-        ))}
+        {order.map((id) => {
+          const g = byId[id];
+          if (!g) return null;
+          const needsCam = NEEDS_CAMERA.includes(id);
+          return (
+            <section key={id}>
+              <h4>{FOCUS[id].title}</h4>
+              <p className="focus-hint">{FOCUS[id].hint}</p>
+              {cameraOff && needsCam ? (
+                <CameraNeeded onEnable={onEnableCamera} />
+              ) : needsCam && level === 'unready' ? (
+                <p className="focus-none">Calibrate the camera to see this.</p>
+              ) : g.items.length ? (
+                <ul>
+                  {g.items.map((item) => (
+                    <FocusRow key={item.targets.join()} item={item} />
+                  ))}
+                </ul>
+              ) : (
+                <p className="focus-none">{FOCUS[id].none}</p>
+              )}
+            </section>
+          );
+        })}
       </div>
     </div>
   );
@@ -121,8 +173,9 @@ function WhatToWorkOn({ focus, calibrated, onCalibrate }: { focus: FocusGroup[];
 
 // ---------------------------------------------------------------------------
 
-function WrongFingers({ a, calibrated, onCalibrate }: { a: Analysis; calibrated: boolean; onCalibrate?: () => void }) {
-  const f = a.fingers;
+function WrongFingers({ a, level, reasons, onCalibrate }: { a: Analysis; level: ReadyLevel; reasons: string[]; onCalibrate?: () => void }) {
+  // Without a trustworthy keyboard map, which finger pressed what is a guess: don't present it as fact.
+  const f = level === 'unready' ? null : a.fingers;
   const hasFingers = !!f && Object.keys(f.perKey).length > 0;
   const [mode, setMode] = useState<'fingers' | 'speed' | 'misses'>(hasFingers ? 'fingers' : 'speed');
   const [tip, setTip] = useState<Tip | null>(null);
@@ -206,7 +259,7 @@ function WrongFingers({ a, calibrated, onCalibrate }: { a: Analysis; calibrated:
           </button>
         </div>
       </div>
-      {!calibrated && f && <CalibrationNotice onCalibrate={onCalibrate} />}
+      {a.fingers && <CalibrationNotice level={level} reasons={reasons} onCalibrate={onCalibrate} />}
       {f && (
         <p className="card-sub">
           <strong className="hl">{f.correctPct === null ? '–' : `${Math.round(f.correctPct)}%`}</strong> of keystrokes used the correct finger
@@ -247,7 +300,9 @@ function WrongFingers({ a, calibrated, onCalibrate }: { a: Analysis; calibrated:
         </div>
 
         <div className="habits">
-          {!f ? (
+          {!f && a.fingers ? (
+            <p className="empty">Which finger you used, and how often it was the wrong one, will show here once the camera is calibrated.</p>
+          ) : !f ? (
             <p className="empty">No hand data was recorded. Keep both hands visible to the camera while you type to see which fingers you use.</p>
           ) : f.habits.length === 0 ? (
             <p className="empty">{f.attributed ? 'Every credited keystroke used the correct finger.' : 'Not enough credited keystrokes yet.'}</p>
@@ -305,6 +360,10 @@ interface Props {
   onPractice?: (i: number) => void;
   /** Whether finger calibration has been done (finger results are rough without it). */
   calibrated?: boolean;
+  /** How far to trust finger results (wins over `calibrated`). */
+  ready?: ReadyLevel;
+  /** Why they're approximate or hidden. */
+  readyReasons?: string[];
   onCalibrate?: () => void;
   /** This test against the signed-in person's goals; null when signed out. */
   goals?: GoalReport | null;
@@ -364,53 +423,61 @@ function VisionNote({ vision }: { vision: NonNullable<Props['vision']> }) {
   );
 }
 
-function CalibrationNotice({ onCalibrate }: { onCalibrate?: () => void }) {
+/** Why finger results are approximate (weak) or hidden (unready), with the way to fix it. */
+function CalibrationNotice({ level, reasons = [], onCalibrate }: { level: ReadyLevel; reasons?: string[]; onCalibrate?: () => void }) {
+  if (level === 'ready') return null;
+  const why = reasons[0] ? `${reasons[0]} ` : '';
   return (
     <p className="cal-notice">
-      Finger detection needs calibrating, so finger results may be wrong.{' '}
+      {level === 'weak'
+        ? `Approximate: ${why}Recalibrate for accurate finger results.`
+        : `Finger results are hidden for this test. ${why || 'The camera isn’t calibrated. '}Calibrate so we can tell which finger pressed each key.`}{' '}
       {onCalibrate && (
         <button className="link" onClick={onCalibrate}>
-          Calibrate camera
+          {level === 'weak' ? 'Recalibrate' : 'Calibrate camera'}
         </button>
       )}
     </p>
   );
 }
 
-type ResultTab = 'overview' | 'fingers' | 'rhythm' | 'replay' | 'trends';
+type ResultTab = 'fingers' | 'rhythm' | 'replay' | 'trends';
 
-function toPatternText(item: FocusItem): string {
-  const target = item.targets.join(' · ');
-  const finger = item.used ? `${keyLabel(item.targets[0])} with ${fingerLabel(item.used.finger)}` : null;
-  if (item.used) return `${finger} · ${item.used.times}x`;
-  if (item.wrong && item.slow) return `${target} · ${item.wrong.errors} errors · ${item.slow.ratio.toFixed(1)}x slow`;
-  if (item.wrong) return `${target} · ${item.wrong.errors}x`;
-  if (item.slow) return `${target} · ${item.slow.ratio.toFixed(1)}x slow`;
-  return target;
+function formatTargets(targets: string[]): string {
+  return targets.map((t) => keyLabel(t)).join(', ');
 }
 
-function compactWrongSummary(a: Analysis): string {
-  const wrong = a.fingers?.habits.reduce((n, h) => n + h.count, 0) ?? 0;
-  const cross = a.patterns.sameFinger.reduce((n, g) => n + g.errors, 0);
-  return `${wrong} wrong · ${cross} crossovers`;
-}
-
-function problemKeys(items: FocusItem[]): string[] {
-  const out: string[] = [];
-  for (const item of items) {
-    for (const t of item.targets) {
-      for (const c of t.toLowerCase()) {
-        if (/^[a-z;,./]$/.test(c) && !out.includes(c)) out.push(c);
-      }
-    }
-    if (out.length >= 14) break;
+/** One plain-English line for the Holding you back list. */
+function toPatternText(kind: FocusGroup['id'], item: FocusItem): string {
+  const keys = formatTargets(item.targets);
+  if (item.used) {
+    const should = item.used.should.map((f) => fingerLabel(f)).join(' or ');
+    return `You hit ${keys} with your ${fingerLabel(item.used.finger)} (${item.used.times} of ${item.used.of}) — should be ${should}`;
   }
-  return out;
+  const miss =
+    item.wrong &&
+    (item.wrong.instead
+      ? `mistyped ${keys} as ${keyLabel(item.wrong.instead)} (${item.wrong.errors} of ${item.wrong.of})`
+      : `mistyped ${keys} ${item.wrong.errors} of ${item.wrong.of} times`);
+  const lag = item.slow && `${item.slow.ratio.toFixed(1)}× slower than your usual pace (${ms(item.slow.ms)})`;
+  if (kind === 'doubles') {
+    if (miss && lag) return `Double letters ${keys}: ${miss}, and ${lag}`;
+    if (miss) return `Double letters ${keys}: ${miss}`;
+    if (lag) return `Double letters ${keys} were ${lag}`;
+  }
+  if (kind === 'same-finger') {
+    const who = item.finger ? ` on your ${fingerLabel(item.finger)}` : '';
+    if (miss && lag) return `Same-finger ${keys}${who}: ${miss}, and ${lag}`;
+    if (miss) return `Same-finger ${keys}${who}: ${miss}`;
+    if (lag) return `Same-finger ${keys}${who} was ${lag}`;
+  }
+  if (miss && lag) return `${keys}: ${miss}, and ${lag}`;
+  if (miss) return `${keys}: ${miss}`;
+  if (lag) return `${keys} was ${lag}`;
+  return keys;
 }
 
 function HeroSummary({ a }: { a: Analysis }) {
-  const finger = a.fingers?.correctPct;
-  const fingerCorrectWpm = finger === null || finger === undefined ? null : (a.wpm * finger) / 100;
   return (
     <section className="card results-hero">
       <div className="hero-main">
@@ -423,42 +490,61 @@ function HeroSummary({ a }: { a: Analysis }) {
           <div className="hero-stat">{Math.round(a.accuracy)}%</div>
         </div>
         <div>
-          <div className="tile-label">Finger accuracy</div>
-          <div className="hero-stat">{finger === null || finger === undefined ? '–' : `${Math.round(finger)}%`}</div>
+          <div className="tile-label">Raw</div>
+          <div className="hero-stat">{Math.round(a.rawWpm)}</div>
         </div>
         <div>
-          <div className="tile-label">Wrong fingers</div>
-          <div className="hero-stat">{compactWrongSummary(a)}</div>
+          <div className="tile-label">Consistency</div>
+          <div className="hero-stat">{a.consistency === null ? '–' : `${Math.round(a.consistency)}%`}</div>
         </div>
       </div>
       <p className="hero-sub">
-        raw {Math.round(a.rawWpm)} · consistency {a.consistency === null ? '–' : `${Math.round(a.consistency)}%`} ·{' '}
-        {fingerCorrectWpm === null ? '–' : `${Math.round(fingerCorrectWpm)} WPM finger-correct`}
+        <span className="c-ok">{a.chars.correct}</span>/<span className="c-bad">{a.chars.incorrect}</span>/
+        <span className="c-bad">{a.chars.extra}</span>/<span>{a.chars.missed}</span> chars · {a.durationS.toFixed(1)}s
+        {a.fingers?.correctPct != null && <> · {Math.round(a.fingers.correctPct)}% finger accuracy</>}
       </p>
     </section>
   );
 }
 
-function WhatWentWrong({ focus }: { focus: FocusGroup[] }) {
-  const items = useMemo(() => focus.flatMap((g) => g.items).slice(0, 3), [focus]);
-  const keys = useMemo(() => problemKeys(items), [items]);
+function HoldingYouBack({
+  focus,
+  showPractice,
+  onPractice,
+}: {
+  focus: FocusGroup[];
+  showPractice: boolean;
+  onPractice?: (i: number) => void;
+}) {
+  const lines = useMemo(
+    () =>
+      focus
+        .flatMap((g) => g.items.map((item) => ({ kind: g.id, item, text: toPatternText(g.id, item) })))
+        .slice(0, 4),
+    [focus],
+  );
   return (
     <section className="card quick-wrong">
       <div className="card-header">
-        <h3>What went wrong</h3>
+        <div>
+          <h3>Holding you back</h3>
+          <p className="quick-wrong-lead">What cost you speed or accuracy in this test.</p>
+        </div>
+        {showPractice && (
+          <button className="results-practice-cta" onClick={() => onPractice?.(0)}>
+            Practice these · ~5 min
+          </button>
+        )}
       </div>
-      {items.length ? (
+      {lines.length ? (
         <ul className="quick-patterns">
-          {items.map((it, i) => (
-            <li key={`${it.targets.join('-')}-${i}`}>{toPatternText(it)}</li>
+          {lines.map((line, i) => (
+            <li key={`${line.kind}-${line.item.targets.join('-')}-${i}`}>{line.text}</li>
           ))}
         </ul>
       ) : (
-        <p className="focus-none">No obvious pattern stood out in this test.</p>
+        <p className="focus-none">Nothing stood out — clean run.</p>
       )}
-      <div className="mini-keys" aria-label="Problem keys">
-        {keys.length ? keys.map((k) => <kbd key={k}>{keyLabel(k)}</kbd>) : <span className="focus-none">No problem keys</span>}
-      </div>
     </section>
   );
 }
@@ -488,9 +574,11 @@ function RhythmPanel({ a }: { a: Analysis }) {
   );
 }
 
-export function Results({ a, label, clip, frames, startedAt, plan, progress, onPractice, calibrated = true, onCalibrate, goals = null, onSetGoals, onDownloadData, cameraOff = false, onEnableCamera, vision = null, habits = null, speedGoal = null, onPracticeHabit, mirror = true, firstPerson = true }: Props) {
-  const [tab, setTab] = useState<ResultTab>('overview');
-  const problemCount = Math.max(1, a.focus.reduce((n, g) => n + g.items.length, 0));
+export function Results({ a, label, clip, frames, startedAt, plan, progress, onPractice, calibrated = true, ready, readyReasons = [], onCalibrate, goals = null, onSetGoals, onDownloadData, cameraOff = false, onEnableCamera, vision = null, habits = null, speedGoal = null, onPracticeHabit, mirror = true, firstPerson = true }: Props) {
+  const [tab, setTab] = useState<ResultTab>('fingers');
+  const level: ReadyLevel = ready ?? (calibrated ? 'ready' : 'weak');
+  // Finger-based patterns aren't facts without a trustworthy map.
+  const focus = level === 'unready' ? a.focus.filter((g) => !NEEDS_CAMERA.includes(g.id)) : a.focus;
   const showPractice = !!(plan && progress && onPractice && (plan.length > 0 || !habits?.habits.length));
 
   return (
@@ -502,16 +590,8 @@ export function Results({ a, label, clip, frames, startedAt, plan, progress, onP
           <kbd>Tab</kbd> next test · <kbd>Esc</kbd> repeat
         </span>
       </div>
-      <WhatWentWrong focus={a.focus} />
-      {showPractice && (
-        <button className="results-practice-cta" onClick={() => onPractice?.(0)}>
-          Fix these {problemCount} patterns — 5 min drill
-        </button>
-      )}
+      <HoldingYouBack focus={focus} showPractice={showPractice} onPractice={onPractice} />
       <div className="segmented results-tabs" role="tablist" aria-label="Result sections">
-        <button className={tab === 'overview' ? 'active' : ''} onClick={() => setTab('overview')}>
-          Overview
-        </button>
         <button className={tab === 'fingers' ? 'active' : ''} onClick={() => setTab('fingers')}>
           Fingers
         </button>
@@ -526,26 +606,6 @@ export function Results({ a, label, clip, frames, startedAt, plan, progress, onP
         </button>
       </div>
 
-      {tab === 'overview' && (
-        <>
-          <TimelineChart points={a.timeline} />
-          <WhatToWorkOn focus={a.focus} calibrated={calibrated} onCalibrate={onCalibrate} />
-          <div className="tiles">
-            <div className="tile" title="correct / incorrect / extra / missed">
-              <div className="tile-label">characters</div>
-              <div className="tile-value chars">
-                <span className="c-ok">{a.chars.correct}</span>/<span className="c-bad">{a.chars.incorrect}</span>/
-                <span className="c-bad">{a.chars.extra}</span>/<span>{a.chars.missed}</span>
-              </div>
-            </div>
-            <div className="tile">
-              <div className="tile-label">time</div>
-              <div className="tile-value">{a.durationS.toFixed(1)}s</div>
-            </div>
-          </div>
-        </>
-      )}
-
       {tab === 'fingers' && (
         <>
           {cameraOff && !a.fingers ? (
@@ -553,9 +613,17 @@ export function Results({ a, label, clip, frames, startedAt, plan, progress, onP
           ) : (
             <>
               {vision && <VisionNote vision={vision} />}
-              <WrongFingers a={a} calibrated={calibrated} onCalibrate={onCalibrate} />
+              <WrongFingers a={a} level={level} reasons={readyReasons} onCalibrate={onCalibrate} />
             </>
           )}
+          <WhatToWorkOn
+            focus={a.focus}
+            level={level}
+            reasons={readyReasons}
+            onCalibrate={onCalibrate}
+            cameraOff={cameraOff || !a.fingers}
+            onEnableCamera={onEnableCamera}
+          />
         </>
       )}
 
@@ -582,6 +650,7 @@ export function Results({ a, label, clip, frames, startedAt, plan, progress, onP
 
       {tab === 'trends' && (
         <>
+          <TimelineChart points={a.timeline} />
           {onSetGoals && <GoalsCard report={goals} onSetGoals={onSetGoals} />}
           {habits && progress && <HabitsCard report={habits} goal={speedGoal} progress={progress} onPractice={onPracticeHabit} />}
           {plan && progress && onPractice && (plan.length > 0 || !habits?.habits.length) && <PracticePlanCard plan={plan} progress={progress} onStart={onPractice} />}

@@ -1,0 +1,56 @@
+{
+  "about": "Pictures for `npm run test:fixtures`. Each case is either a PNG in this folder (`file`) or a drawn keyboard (`synthetic`, a layout-to-pixel homography in a 1280x720 picture). See README.md.",
+  "cases": [
+    {
+      "id": "good-centered",
+      "notes": "Whole keyboard, middle of the picture, from above.",
+      "synthetic": { "board": [58, 4, 230, 1.5, 56, 250, 0, 0.003] },
+      "expect": { "found": true, "framing": "ok" }
+    },
+    {
+      "id": "facing-typist",
+      "notes": "Webcam on the screen looking back at the typist: the keyboard is upside down in the picture.",
+      "synthetic": { "board": [-60, 3, 1080, 1, -44, 470, 0, 0.03] },
+      "expect": { "found": true, "framing": "ok" }
+    },
+    {
+      "id": "clipped-left",
+      "notes": "The left few keys are out of the picture: must not pass as a good calibration.",
+      "synthetic": { "board": [70, 4, -120, 1.5, 68, 250, 0, 0.003] },
+      "expect": { "found": true, "framing": "clipped" }
+    },
+    {
+      "id": "tiny-board",
+      "notes": "Camera far away: the keyboard is small in a corner.",
+      "synthetic": { "board": [20, 1, 60, 0.5, 19.5, 60, 0, 0] },
+      "expect": { "found": "either", "framing": "small" }
+    },
+    {
+      "id": "no-keyboard",
+      "notes": "An empty desk.",
+      "synthetic": { "board": null },
+      "expect": { "found": false }
+    },
+    {
+      "id": "after-nudge",
+      "notes": "good-centered after the keyboard slid half a key to the right.",
+      "synthetic": { "board": [58, 4, 259, 1.5, 56, 250, 0, 0.003] },
+      "expect": { "found": true, "framing": "ok" },
+      "drift": { "from": "good-centered", "expect": "moved" }
+    },
+    {
+      "id": "dim-room",
+      "notes": "good-centered with the lights lower: nothing moved.",
+      "synthetic": { "board": [58, 4, 230, 1.5, 56, 250, 0, 0.003], "light": 0.55 },
+      "expect": { "found": true, "framing": "ok" },
+      "drift": { "from": "good-centered", "expect": "ok" }
+    },
+    {
+      "id": "keyboard-gone",
+      "notes": "Same desk with the keyboard taken away.",
+      "synthetic": { "board": null },
+      "expect": { "found": false },
+      "drift": { "from": "good-centered", "expect": "lost" }
+    }
+  ]
+}

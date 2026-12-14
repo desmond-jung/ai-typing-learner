@@ -95,17 +95,20 @@ const BEZEL = 0.35;
 const BAR = 0.8; // the strip above the F keys, with the little screen
 const KEY_HEIGHT = 0.6;
 const RIM = 0.32; // how far the case wall stands above the plate
+const TILT = THREE.MathUtils.degToRad(5); // the wedge case's typing angle: the back sits higher
+const DESK = -1.0; // where the wedge's flat underside meets the desk, once tilted
 const TRAVEL = 0.2;
+const KEY_LIFT = 0.16; // where the keycaps sit: up near the rim, so they pop out of a shallow well
 
 const ORANGE = 'orange';
 const LOOKS: Record<Spec['look'], { cap: string; legend: string }> = {
   // 60-30-10: charcoal keys lead, the silver case supports, orange is the one loud colour.
   // The silver palette: deep charcoal #1B1B1B, cool silver #C0C5CE, bright silver #E5E7EB.
   // ORANGE is replaced by the app's --accent when the board is built, so the two always match.
-  alpha: { cap: '#2e2f33', legend: '#e5e7eb' },
-  mod: { cap: '#232427', legend: '#c0c5ce' },
+  alpha: { cap: '#222222', legend: '#e5e7eb' }, // a deep neutral black, like black PBT
+  mod: { cap: '#1a1a1a', legend: '#c0c5ce' },
   accent: { cap: ORANGE, legend: '#ffffff' },
-  space: { cap: '#2e2f33', legend: '#e5e7eb' },
+  space: { cap: '#222222', legend: '#e5e7eb' },
   test: { cap: ORANGE, legend: '#ffffff' },
 };
 
@@ -125,25 +128,104 @@ function roundedRect(w: number, d: number, r: number): THREE.Shape {
   return s;
 }
 
-/** What polished silver reflects: a bright studio with soft-boxes above and a dark floor, so the
-    top faces glow and the sides fall off to charcoal, like the paint on a silver car. */
+/** What the polished silver reflects: a dark photo studio with big soft-box lights and a glossy
+    grey floor, so the metal shows hard bright highlights against near-black, like a product shot. */
 function chromeRoom(): THREE.Texture {
   const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 256;
+  canvas.width = 1024;
+  canvas.height = 512;
   const c = canvas.getContext('2d')!;
-  const sky = c.createLinearGradient(0, 0, 0, 256);
-  for (const [at, color] of [[0, '#ffffff'], [0.18, '#e5e7eb'], [0.34, '#c0c5ce'], [0.47, '#e5e7eb'], [0.5, '#8a9099'], [0.58, '#4a4e55'], [0.8, '#6b7079'], [1, '#3a3d42']] as const) {
+  // Across: 256 is behind the board (what its top reflects), 768 is in front (what the front
+  // faces reflect), 0 and 512 are the sides. Down: the middle line is the horizon.
+  const sky = c.createLinearGradient(0, 0, 0, 512);
+  for (const [at, color] of [[0, '#2e3035'], [0.42, '#16171a'], [0.5, '#f2f3f5'], [0.56, '#b4b8bf'], [0.8, '#8a8e95'], [1, '#4a4d52']] as const) {
     sky.addColorStop(at, color);
   }
   c.fillStyle = sky;
-  c.fillRect(0, 0, 512, 256);
-  // strip lights, so the shine changes along the board too
+  c.fillRect(0, 0, 1024, 512);
+  c.filter = 'blur(14px)';
+  // the big key light behind and above: the top of the case
+  c.fillStyle = '#ffffff';
+  c.fillRect(150, 40, 230, 150);
+  // a dark gap through it, so the top shows a band of shade like a real studio shot
+  c.fillStyle = '#1a1b1e';
+  c.fillRect(150, 112, 230, 18);
+  // a low strip in front: the front faces
   c.fillStyle = 'rgba(255, 255, 255, 0.9)';
-  for (const x of [40, 170, 300, 430]) c.fillRect(x, 10, 34, 100);
+  c.fillRect(640, 280, 260, 150);
+  // tall strips at the sides
+  c.fillStyle = 'rgba(255, 255, 255, 0.45)';
+  c.fillRect(470, 120, 80, 200);
+  c.fillRect(0, 120, 50, 200);
+  c.fillRect(980, 120, 44, 200);
+  c.filter = 'none';
   const map = new THREE.CanvasTexture(canvas);
   map.mapping = THREE.EquirectangularReflectionMapping;
   map.colorSpace = THREE.SRGBColorSpace;
+  return map;
+}
+
+/** Brushed aluminium: fine streaks running along the board. */
+function brushed(): THREE.Texture {
+  const n = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = n;
+  const c = canvas.getContext('2d')!;
+  for (let y = 0; y < n; y++) {
+    const v = 170 + Math.random() * 85;
+    c.fillStyle = `rgb(${v}, ${v}, ${v})`;
+    c.fillRect(0, y, n, 1);
+  }
+  const map = new THREE.CanvasTexture(canvas);
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  map.repeat.set(0.3, 3);
+  return map;
+}
+
+/** The weight under the front lip: machined in overlapping fish-scale arcs. */
+function scales(): THREE.Texture {
+  const n = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = n;
+  const c = canvas.getContext('2d')!;
+  c.fillStyle = '#d6d9de';
+  c.fillRect(0, 0, n, n);
+  c.lineWidth = 1.6;
+  const r = n / 4;
+  for (let row = -1; row < 5; row++) {
+    for (let col = -1; col < 5; col++) {
+      const cx = col * (n / 4) + (row % 2 ? n / 8 : 0);
+      const cy = row * (n / 8);
+      for (let k = r; k > 2; k -= 5) {
+        c.strokeStyle = k % 10 < 5 ? '#8e939b' : '#f4f5f7';
+        c.beginPath();
+        c.arc(cx, cy, k, 0, Math.PI);
+        c.stroke();
+      }
+    }
+  }
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  map.repeat.set(1.4, 4);
+  return map;
+}
+
+/** A broad diagonal sweep of light and shade across the case, as a big studio light gives. */
+function sweep(): THREE.Texture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 128;
+  const c = canvas.getContext('2d')!;
+  const g = c.createLinearGradient(0, 128, 512, 0);
+  for (const [at, color] of [[0, '#c3c6cb'], [0.3, '#ffffff'], [0.45, '#f6f7f8'], [0.7, '#cdd0d4'], [1, '#e2e4e7']] as const) g.addColorStop(at, color);
+  c.fillStyle = g;
+  c.fillRect(0, 0, 512, 128);
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  // the case's UVs run about ±4.8 across and ±2 deep; fit the sweep to that
+  map.repeat.set(0.1, 0.22);
+  map.offset.set(0.5, 0.5);
   return map;
 }
 
@@ -168,22 +250,135 @@ function block(w: number, d: number, height: number, radius: number, bevel: numb
   return g;
 }
 
-/** Lettering for the top of a key, drawn flat and laid on it. */
+// Lettering in the style of a modern GMK-like set: a bold grotesque, set in the top-left corner
+// of the key; number and symbol keys show both characters stacked; modifiers are Title Case with
+// a small icon, sitting left and centred top to bottom; navigation keys are centred.
+const SHIFTED: Record<string, string> = {
+  '`': '~', '1': '!', '2': '@', '3': '#', '4': '$', '5': '%', '6': '^', '7': '&', '8': '*', '9': '(', '0': ')',
+  '-': '_', '=': '+', '[': '{', ']': '}', '\\': '|', ';': ':', "'": '"', ',': '<', '.': '>', '/': '?',
+};
+const MODS: Record<string, [string, string?]> = {
+  esc: ['Esc'], tab: ['Tab', '⇥'], 'caps lock': ['Caps Lock'], shift: ['Shift', '⇧'], enter: ['Enter', '↵'],
+  backspace: ['Backspace', '←'], ctrl: ['Ctrl'], win: ['Win'], alt: ['Alt'],
+};
+const NAV: Record<string, string> = {
+  ins: 'Ins', home: 'Home', 'pg up': 'PgUp', del: 'Delete', end: 'End', 'pg dn': 'PgDn', prt: 'PrtSc', scr: 'ScrLk', pse: 'Pause',
+};
+const FONT = "'Inter Variable', 'Helvetica Neue', Arial, sans-serif";
+const ARROWS: Record<string, number> = { '→': 0, '↓': Math.PI / 2, '←': Math.PI, '↑': -Math.PI / 2 };
+
+type Icon = '⇥' | '⇧' | '↵' | '←';
+/** Key icons drawn as bold strokes, so they match each other better than font glyphs do.
+    Draws in a box `s` wide with its left edge at x, centred on y; returns the width used. */
+function icon(c: CanvasRenderingContext2D, kind: Icon | keyof typeof ARROWS, x: number, y: number, s: number): number {
+  c.save();
+  c.strokeStyle = c.fillStyle;
+  c.lineWidth = s * 0.14;
+  c.lineCap = 'round';
+  c.lineJoin = 'round';
+  const head = s * 0.32;
+  const arrow = (x0: number, y0: number, x1: number, y1: number) => {
+    const a = Math.atan2(y1 - y0, x1 - x0);
+    c.beginPath();
+    c.moveTo(x0, y0);
+    c.lineTo(x1, y1);
+    c.moveTo(x1 - head * Math.cos(a - 0.7), y1 - head * Math.sin(a - 0.7));
+    c.lineTo(x1, y1);
+    c.lineTo(x1 - head * Math.cos(a + 0.7), y1 - head * Math.sin(a + 0.7));
+    c.stroke();
+  };
+  if (kind in ARROWS && kind !== '←') {
+    const a = ARROWS[kind];
+    const cx = x + s / 2;
+    arrow(cx - (Math.cos(a) * s) / 2, y - (Math.sin(a) * s) / 2, cx + (Math.cos(a) * s) / 2, y + (Math.sin(a) * s) / 2);
+  } else if (kind === '←') {
+    arrow(x + s, y, x, y);
+  } else if (kind === '⇥') {
+    arrow(x, y, x + s * 0.85, y);
+    c.beginPath();
+    c.moveTo(x + s, y - s * 0.35);
+    c.lineTo(x + s, y + s * 0.35);
+    c.stroke();
+  } else if (kind === '↵') {
+    c.beginPath();
+    c.moveTo(x + s, y - s * 0.45);
+    c.lineTo(x + s, y + s * 0.1);
+    c.stroke();
+    arrow(x + s, y + s * 0.1, x, y + s * 0.1);
+  } else if (kind === '⇧') {
+    const w = s * 0.5;
+    c.lineWidth = s * 0.11;
+    c.beginPath();
+    c.moveTo(x + s / 2, y - s * 0.5);
+    c.lineTo(x + s, y);
+    c.lineTo(x + s / 2 + w * 0.42, y);
+    c.lineTo(x + s / 2 + w * 0.42, y + s * 0.45);
+    c.lineTo(x + s / 2 - w * 0.42, y + s * 0.45);
+    c.lineTo(x + s / 2 - w * 0.42, y);
+    c.lineTo(x, y);
+    c.closePath();
+    c.stroke();
+  }
+  c.restore();
+  return s;
+}
+
+/** Lettering for the top of a key, drawn flat and laid over it (on the model's curved sheet if there is one). */
 function legend(text: string, w: number, d: number, color: string, look: Spec['look'] | 'name', sheet?: THREE.BufferGeometry): THREE.Mesh {
-  const px = 128; // per key width
+  const px = 256; // per key width
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(w * px);
   canvas.height = Math.round(d * px);
   const c = canvas.getContext('2d')!;
   c.fillStyle = color;
-  c.textBaseline = 'middle';
-  c.textAlign = 'center';
-  const button = look === 'test' || look === 'space';
-  const size = look === 'name' ? 58 : button ? 42 : text.length === 1 ? 46 : 26;
-  c.font = `${look === 'name' ? 800 : button ? 700 : 600} ${size}px 'Inter Variable', system-ui, sans-serif`;
-  if (look === 'name') c.textAlign = 'left';
-  const room = canvas.width * 0.92;
-  c.fillText(text, look === 'name' ? 4 : canvas.width / 2, canvas.height / 2, room);
+  const u = (n: number) => n * px; // key units to pixels
+  // where the flat of the key top starts inside this sheet, plus a margin
+  const left = u(0.11);
+  const top = u(0.1);
+  const font = (size: number, weight = 700) => (c.font = `${weight} ${u(size)}px ${FONT}`);
+  const room = canvas.width - left * 2;
+
+  if (look === 'test' || look === 'space') {
+    // the two big buttons keep their centred call to action
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    font(0.17);
+    c.fillText(text, canvas.width / 2, canvas.height / 2, canvas.width * 0.92);
+  } else if (text in MODS) {
+    const [name, mark] = MODS[text];
+    c.textAlign = 'left';
+    c.textBaseline = 'middle';
+    font(0.13);
+    let x = left;
+    if (mark) x += icon(c, mark as Icon, x, canvas.height / 2, u(0.13)) + u(0.05);
+    c.fillText(name, x, canvas.height / 2, room - (x - left));
+  } else if (text in NAV || /^F\d+$/.test(text)) {
+    const name = NAV[text] ?? text;
+    c.textAlign = /^F/.test(text) ? 'left' : 'center';
+    c.textBaseline = 'middle';
+    font(/^F/.test(text) ? 0.13 : 0.11);
+    c.fillText(name, /^F/.test(text) ? left : canvas.width / 2, canvas.height / 2, room);
+  } else if (text in SHIFTED) {
+    // shifted character above, the plain one below
+    c.textAlign = 'left';
+    c.textBaseline = 'top';
+    font(0.19);
+    c.fillText(SHIFTED[text], left, top);
+    c.fillText(text, left, top + u(0.24));
+  } else if (text.length === 1 && /[A-Z0-9]/.test(text)) {
+    c.textAlign = 'left';
+    c.textBaseline = 'top';
+    font(0.25);
+    c.fillText(text, left, top);
+  } else if (text in ARROWS) {
+    icon(c, text, canvas.width / 2 - u(0.11), canvas.height / 2, u(0.22));
+  } else {
+    // anything else: centred
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    font(text.length === 1 ? 0.24 : 0.13);
+    c.fillText(text, canvas.width / 2, canvas.height / 2, room);
+  }
   const map = new THREE.CanvasTexture(canvas);
   map.colorSpace = THREE.SRGBColorSpace;
   map.anisotropy = 8;
@@ -231,50 +426,80 @@ export function createKeyboard(canvas: HTMLCanvasElement, opts: Options): Keyboa
 
   const scene = new THREE.Scene();
   const orange = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#b04a0b';
-  // the lights brighten the keys, so start them a little deeper to land on the app's colour
-  const burnt = `#${new THREE.Color(orange).multiplyScalar(0.72).getHexString()}`;
+  // the orange keycaps: a vivid safety orange, like orange PBT (the rest of the page keeps --accent)
+  const burnt = '#ee5f00';
   const capOf = (spec: Spec) => (LOOKS[spec.look].cap === ORANGE ? burnt : LOOKS[spec.look].cap);
   const pmrem = new THREE.PMREMGenerator(renderer);
   const room = new RoomEnvironment();
   const env = pmrem.fromScene(room, 0.04);
   scene.environment = env.texture;
-  scene.environmentIntensity = 0.7;
+  // less fill light, so the sun's shadows read: keys shade their neighbours, sides fall dark
+  scene.environmentIntensity = 0.45;
 
-  const sun = new THREE.DirectionalLight('#ffffff', 1.6);
-  sun.position.set(-6, 12, -3);
+  // A low sun from the back left, like late light through a window: every key throws a short
+  // shadow down and to the right, and the case throws one across the desk.
+  const sun = new THREE.DirectionalLight('#fffaf2', 2.8);
+  sun.position.set(-9, 13, -5);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
-  Object.assign(sun.shadow.camera, { left: -12, right: 12, top: 8, bottom: -8, near: 1, far: 30 });
-  sun.shadow.radius = 4;
-  sun.shadow.bias = -0.0005;
+  Object.assign(sun.shadow.camera, { left: -13, right: 13, top: 11, bottom: -11, near: 1, far: 60 });
+  sun.shadow.radius = 3;
+  sun.shadow.bias = -0.0004;
+  sun.shadow.normalBias = 0.02;
   const rim = new THREE.DirectionalLight('#ffffff', 0.5);
   rim.position.set(9, 4, -8);
-  scene.add(sun, rim);
+  // soft sky fill from above, so the silver stays light where the sun doesn't reach
+  const sky = new THREE.HemisphereLight('#ffffff', '#6b6f76', 0.9);
+  scene.add(sun, rim, sky);
 
   const board = new THREE.Group();
   scene.add(board);
 
-  // ---- the case: bead-blasted aluminium, walls standing up around the keys, a diamond-cut
-  // edge catching the light, and a seam between the top and bottom halves
+  // ---- the case: a wedge of satin anodized aluminium, low at the front and tall at the back,
+  // with flat crisp faces, softened edges, a diamond-cut edge into the key well and a thin
+  // copper-orange strip along the back
   const { model } = opts;
   const caseW = WIDTH + BEZEL * 2;
   const caseD = DEPTH + BEZEL * 2 + BAR;
   const chrome = chromeRoom();
-  const blasted = grain(170, 255);
+  const blasted = grain(225, 255);
   const pbt = grain(205, 255);
-  const metal = new THREE.MeshPhysicalMaterial({ color: '#c0c5ce', metalness: 1, roughness: 0.42, roughnessMap: blasted, bumpMap: blasted, bumpScale: 0.15, envMap: chrome, envMapIntensity: 1.2 });
+  // anodized: smooth and satin, so the light rolls across each face as a soft gradient
+  const lines = brushed();
+  const weight = scales();
+  const light = sweep();
+  // polished, brushed silver: sharp studio reflections, streaks along the board, a sweep of light
+  // One satin silver for the whole case (top and walls alike), so it reads as a single block
+  // of metal: soft reflections and a gentle sweep of light, never a mirror.
+  const metal = new THREE.MeshPhysicalMaterial({
+    color: '#dcdfe3',
+    map: light,
+    metalness: 0.3,
+    roughness: 0.42,
+    roughnessMap: lines,
+    envMap: chrome,
+    envMapIntensity: 0.75,
+  });
   const wall = model?.has('case_body') ? RIM : 0;
   if (wall) {
     const finishes: [string, THREE.Material][] = [
       ['case_body', metal],
-      ['case_chamfer', new THREE.MeshPhysicalMaterial({ color: '#e5e7eb', metalness: 1, roughness: 0.12, envMap: chrome, envMapIntensity: 1.4, clearcoat: 1, clearcoatRoughness: 0.04 })],
-      ['case_seam', new THREE.MeshStandardMaterial({ color: '#3a3d42', metalness: 1, roughness: 0.5, envMap: chrome })],
-      ['case_well', new THREE.MeshStandardMaterial({ color: '#8a9099', metalness: 1, roughness: 0.5, envMap: chrome, envMapIntensity: 0.6 })],
+      // the cut edges: just a little brighter than the faces either side
+      ['case_chamfer', new THREE.MeshPhysicalMaterial({ color: '#eef0f2', metalness: 0.4, roughness: 0.25, envMap: chrome, envMapIntensity: 0.9 })],
+      ['case_edge', new THREE.MeshPhysicalMaterial({ color: '#eef0f2', metalness: 0.4, roughness: 0.28, envMap: chrome, envMapIntensity: 0.9 })],
+      // the walls: satin rather than mirror, with baked shading (darker towards the desk and on
+      // the ends), so the case reads as one solid block instead of glass
+      ['case_side', new THREE.MeshPhysicalMaterial({ color: '#dcdfe3', metalness: 0.3, roughness: 0.42, envMap: chrome, envMapIntensity: 0.75, vertexColors: true })],
+      ['case_weight', new THREE.MeshPhysicalMaterial({ color: '#ffffff', map: weight, metalness: 1, roughness: 0.3, envMap: chrome, envMapIntensity: 1.2 })],
+      // inside the well: in the shadow of the rim and the keys, so dark, not a bright mirror
+      ['case_well', new THREE.MeshStandardMaterial({ color: '#2a2c30', metalness: 0.4, roughness: 0.7, envMap: chrome, envMapIntensity: 0.25 })],
     ];
     for (const [name, material] of finishes) {
-      const piece = new THREE.Mesh(model!.get(name), material);
+      const shape = model!.get(name);
+      if (!shape) continue;
+      const piece = new THREE.Mesh(shape, material);
       piece.receiveShadow = true;
-      piece.castShadow = name === 'case_body';
+      piece.castShadow = true;
       board.add(piece);
     }
   } else {
@@ -285,11 +510,22 @@ export function createKeyboard(canvas: HTMLCanvasElement, opts: Options): Keyboa
   }
   const plate = new THREE.Mesh(
     block(WIDTH + 0.22, DEPTH + 0.22, 0.04, 0.14, 0.01),
-    new THREE.MeshStandardMaterial({ color: '#1b1b1b', roughness: 0.9, metalness: 0 }),
+    // the plate under the keys: dark, so the gaps between keycaps read as shadow and the keys
+    // seem to rise straight out of the case
+    new THREE.MeshStandardMaterial({ color: '#1c1d20', roughness: 0.85, metalness: 0.2, envMap: chrome, envMapIntensity: 0.2 }),
   );
-  plate.position.set(0, -0.01, BAR / 2);
+  plate.position.set(0, -0.06, BAR / 2); // deep enough for a pressed key to travel
   plate.receiveShadow = true;
   board.add(plate);
+  if (wall) {
+    board.rotation.x = TILT;
+    const strip = new THREE.Mesh(
+      block(caseW - 1.2, 0.07, 0.014, 0.03, 0.005),
+      new THREE.MeshStandardMaterial({ color: orange, metalness: 0.7, roughness: 0.35, envMap: chrome, envMapIntensity: 0.8 }),
+    );
+    strip.position.set(0, RIM - 0.004, -caseD / 2 + 0.13);
+    board.add(strip);
+  }
 
   const barZ = -caseD / 2 + BEZEL / 2 + BAR / 2;
   // A little screen set into the top, like the ones on modern boards, showing a typing speed.
@@ -373,8 +609,20 @@ export function createKeyboard(canvas: HTMLCanvasElement, opts: Options): Keyboa
     new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(desk), transparent: true, depthWrite: false, toneMapped: false }),
   );
   shade.rotation.x = -Math.PI / 2;
-  shade.position.y = wall ? -0.92 : -0.82;
-  board.add(shade);
+  // the shadow lies on the desk, not on the tilted board
+  if (wall) {
+    shade.position.y = DESK - 0.01;
+    scene.add(shade);
+    // the desk itself is invisible; it only catches the sun's shadow of the board
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(80, 50), new THREE.ShadowMaterial({ color: '#1b1e26', opacity: 0.3 }));
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.y = DESK - 0.005;
+    ground.receiveShadow = true;
+    scene.add(ground);
+  } else {
+    shade.position.y = -0.82;
+    board.add(shade);
+  }
 
   // ---- the keys
   const blocks = new Map<number, THREE.BufferGeometry>();
@@ -395,12 +643,14 @@ export function createKeyboard(canvas: HTMLCanvasElement, opts: Options): Keyboa
       sheenColor: new THREE.Color('#ffffff'),
       emissive: '#ffffff',
       emissiveIntensity: 0,
+      // the model carries baked shading: walls darken towards the foot, where the keys crowd
+      vertexColors: shape.getAttribute('color') !== undefined,
     });
     const body = new THREE.Mesh(shape, material);
     body.castShadow = true;
     body.receiveShadow = true;
     const group = new THREE.Group();
-    group.position.set(-WIDTH / 2 + spec.x + spec.w / 2, 0.08, -DEPTH / 2 + BAR / 2 + spec.row + (spec.row ? ROW_GAP : 0) + 0.5);
+    group.position.set(-WIDTH / 2 + spec.x + spec.w / 2, KEY_LIFT, -DEPTH / 2 + BAR / 2 + spec.row + (spec.row ? ROW_GAP : 0) + 0.5);
     group.add(body);
     board.add(group);
     return { spec, group, material, text: null, at: -1e9, lit: false };
@@ -434,8 +684,9 @@ export function createKeyboard(canvas: HTMLCanvasElement, opts: Options): Keyboa
 
   // ---- the camera: looking down at the desk, far enough back to fit the whole board
   const camera = new THREE.PerspectiveCamera(13, 1, 1, 400); // a long lens, so lettering near the edges doesn't lean
-  const towards = new THREE.Vector3(0, Math.sin(0.96), Math.cos(0.96)); // about 55° down
-  const corners = [-1, 1].flatMap((x) => [-0.8, 0.6].flatMap((y) => [-1, 1].map((z) => new THREE.Vector3((x * caseW) / 2, y, (z * caseD) / 2))));
+  const towards = new THREE.Vector3(0, Math.sin(1.1), Math.cos(1.1)); // about 63° down: nearly head on, depth from the shadows
+  board.updateMatrixWorld();
+  const corners = [-1, 1].flatMap((x) => [-1.4, 0.7].flatMap((y) => [-1, 1].map((z) => new THREE.Vector3((x * caseW) / 2, y, (z * caseD) / 2).applyMatrix4(board.matrixWorld))));
   let size = { w: 1, h: 1 };
 
   const place = (distance: number) => {
@@ -514,7 +765,7 @@ export function createKeyboard(canvas: HTMLCanvasElement, opts: Options): Keyboa
       const t = now - cap.at;
       // Down in 70ms, held a moment, back up.
       const down = t < 70 ? t / 70 : t < 190 ? 1 : t < 360 ? 1 - (t - 190) / 170 : 0;
-      cap.group.position.y = 0.08 - TRAVEL * Math.max(0, down);
+      cap.group.position.y = KEY_LIFT - TRAVEL * Math.max(0, down);
       cap.material.color.set(capOf(cap.spec)).lerp(glow, Math.max(0, down) * (cap.spec.look === 'space' ? 0.3 : 0.85));
       cap.material.emissiveIntensity = cap.lit ? 0.12 : 0;
     }
@@ -564,6 +815,9 @@ export function createKeyboard(canvas: HTMLCanvasElement, opts: Options): Keyboa
       env.dispose();
       chrome.dispose();
       blasted.dispose();
+      lines.dispose();
+      weight.dispose();
+      light.dispose();
       lcdMap.dispose();
       pbt.dispose();
       pmrem.dispose();

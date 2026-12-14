@@ -6,6 +6,9 @@ import type { FrameRecorder, HandFrame } from '../vision/fingerAttribution';
 import { makeGlyphs } from '../vision/glyphs';
 import { applyH, fitHomography, keyPosition, LAYOUT, mapFromPicture, type Homography, type KeyboardMap, type Pt } from '../vision/keyboardMap';
 import type { Answer, Job } from '../vision/keyboardWorker';
+import type { CalibrationQuality } from '../vision/calibration';
+import { framingAdvice, placementFraming } from '../vision/framing';
+import { SURE_DETECTION } from '../vision/readiness';
 
 const W = 1280; // working width: enough to make out the letters
 const TRIES = 3;
@@ -24,7 +27,7 @@ interface Props {
   known: KeyboardMap | null; // the calibration in use until now
   cameraReady: boolean;
   cameraError: string | null;
-  onFound: (map: KeyboardMap, still: HTMLCanvasElement, hands: HandFrame | undefined) => void;
+  onFound: (map: KeyboardMap, still: HTMLCanvasElement, hands: HandFrame | undefined, quality: CalibrationQuality) => void;
   onPressKeys: () => void;
   onClose: () => void;
 }
@@ -43,7 +46,13 @@ interface Placed {
   flipped: Spot | null;
   /** Confident, a guess, or placed by hand. */
   how: 'sure' | 'unsure' | 'manual';
+  /** The automatic find's confidence, and how many keys it lined up. */
+  confidence: number | null;
+  matched: number | null;
 }
+
+/** Sure enough to show as found: confident, and the whole keyboard in the picture. */
+const isSure = (found: KeyboardDetection, h: number) => found.confidence >= SURE_DETECTION && placementFraming(found.h, W, h).framing === 'ok';
 
 /** The layout whose four corner keys are at these points (picture pixels, in CORNERS order). */
 function fromCorners(corners: Pt[]): Spot | null {
@@ -119,11 +128,11 @@ export function KeyboardFinder({ videoRef, mirror, firstPerson, recorderRef, kno
   const place = useCallback(
     (shot: Shot, found: KeyboardDetection | null) => {
       show(shot.still, shot.h);
-      if (found) return setPlaced({ shot, spot: found, flipped: found.flipped, how: found.confidence >= 0.5 ? 'sure' : 'unsure' });
+      if (found) return setPlaced({ shot, spot: found, flipped: found.flipped, how: isSure(found, shot.h) ? 'sure' : 'unsure', confidence: found.confidence, matched: found.matched });
       // A starting box in the middle, the way round it looks on screen.
       const box: Pt[] = [[0.25, 0.4], [0.72, 0.4], [0.76, 0.6], [0.29, 0.6]];
       const spot = fromCorners(box.map(([x, y]) => [mirror ? W * (1 - x) : W * x, shot.h * (firstPerson ? 1 - y : y)]))!;
-      setPlaced({ shot, spot, flipped: null, how: 'manual' });
+      setPlaced({ shot, spot, flipped: null, how: 'manual', confidence: null, matched: null });
     },
     [show, mirror, firstPerson],
   );
@@ -237,7 +246,7 @@ export function KeyboardFinder({ videoRef, mirror, firstPerson, recorderRef, kno
         const score = (f: KeyboardDetection, covered: boolean) => f.confidence - (covered ? 1 : 0);
         if (found && (!best || score(found, over) > score(best.found, best.over))) best = { shot, found, over };
         setTries(++n);
-        if (best && !best.over && best.found.confidence >= 0.5) return place(best.shot, best.found);
+        if (best && !best.over && isSure(best.found, best.shot.h)) return place(best.shot, best.found);
         if (n >= (over ? TRIES_HANDS : TRIES)) return best ? place(best.shot, best.found) : place(shot, null);
       }
     })().catch((e) => {
@@ -250,7 +259,11 @@ export function KeyboardFinder({ videoRef, mirror, firstPerson, recorderRef, kno
     };
   }, [placed, searching, videoRef, recorderRef, ask, place]);
 
-  const ok = !!placed && plausible(placed.spot.h, W, placed.shot.h);
+  const possible = !!placed && plausible(placed.spot.h, W, placed.shot.h);
+  // A keyboard cut off at the edge of the picture can't be saved: half its keys would be guesses.
+  const framing = placed ? placementFraming(placed.spot.h, W, placed.shot.h) : null;
+  const advice = framing && framingAdvice(framing, { mirror, flipY: firstPerson });
+  const ok = possible && framing?.framing !== 'clipped';
   const pitch = placed ? Math.hypot(...([0, 1] as const).map((i) => placed.spot.keys.g[i] - placed.spot.keys.f[i])) : 0;
 
   const drag = useRef<number | null>(null);
@@ -292,14 +305,16 @@ export function KeyboardFinder({ videoRef, mirror, firstPerson, recorderRef, kno
     <div className="dialog-backdrop">
       <div className="dialog finder" role="dialog" aria-modal="true" aria-label="Calibrate camera">
         <h3>
-          {!placed ? (searching ? 'Finding your keyboard' : 'Calibrate camera') : placed.how === 'sure' ? 'Do the letters match your keys?' : placed.how === 'unsure' ? "I'm not sure about this one" : 'Line up the letters'}
+          {!placed ? (searching ? 'Finding your keyboard' : 'Calibrate camera') : !ok && possible ? 'Get the whole keyboard in view' : placed.how === 'sure' ? 'Do the letters match your keys?' : placed.how === 'unsure' ? "I'm not sure about this one" : 'Line up the letters'}
         </h3>
         <p>
           {!placed
             ? count === null
-              ? `Make sure your whole keyboard is in the picture. After you click Start, you have ${COUNTDOWN} seconds to move your hands away.`
+              ? `Fill the picture with your whole keyboard. After you click Start, you have ${COUNTDOWN} seconds to take your hands off the keys.`
               : 'Keep your hands off the keys. They can stay in the picture.'
-            : placed.how === 'sure'
+            : !ok && possible
+              ? `${advice} Then click Look again.`
+              : placed.how === 'sure'
               ? 'Check a few, like Q, P and Z. If they are off, drag the corners onto the right keys.'
               : 'Drag the four corners onto your Q, P, Z and / keys. Close is fine: they snap to the keys when they can.'}
         </p>
@@ -351,7 +366,8 @@ export function KeyboardFinder({ videoRef, mirror, firstPerson, recorderRef, kno
             </div>
           )}
         </div>
-        {placed && !ok && <p className="finder-bad">A keyboard can't look like that from any angle. Drag the corners onto Q, P, Z and /.</p>}
+        {placed && !possible && <p className="finder-bad">A keyboard can't look like that from any angle. Drag the corners onto Q, P, Z and /.</p>}
+        {placed && possible && framing?.framing === 'small' && <p className="finder-bad">{advice} It will still work, but finger results will be rougher.</p>}
         <div className="finder-actions">
           <span className="finder-links">
             <button className="link" disabled={!cameraReady} onClick={onPressKeys}>
@@ -382,7 +398,17 @@ export function KeyboardFinder({ videoRef, mirror, firstPerson, recorderRef, kno
               <button className="secondary" onClick={flip}>
                 Turn upside down
               </button>
-              <button disabled={!ok} onClick={() => onFound(mapFromPicture(placed.spot.h, placed.spot.keys, placed.shot.h, W / placed.shot.h), placed.shot.still, placed.shot.hands)}>
+              <button
+                disabled={!ok}
+                onClick={() =>
+                  onFound(mapFromPicture(placed.spot.h, placed.spot.keys, placed.shot.h, W / placed.shot.h), placed.shot.still, placed.shot.hands, {
+                    source: placed.how === 'manual' ? 'manual' : 'detected',
+                    confidence: placed.how === 'manual' ? null : placed.confidence,
+                    matched: placed.matched,
+                    errorKeys: null,
+                  })
+                }
+              >
                 Looks right
               </button>
             </>

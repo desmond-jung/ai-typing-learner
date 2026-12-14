@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { TIME_OPTIONS, WORD_OPTIONS, type CaretStyle, type Mode, type TestConfig } from '../typing/config';
+import { TIME_OPTIONS, WORD_OPTIONS, type CaretStyle, type Mode, type TestConfig, type TextSource } from '../typing/config';
 import type { CalibrationNeed } from '../vision/useDriftCheck';
 import type { TrackingOptions, useHandTracking } from '../vision/useHandTracking';
 
@@ -23,6 +23,8 @@ interface Props {
   onCalibrate: () => void;
   onDismissNeed: () => void;
   onHome: () => void;
+  /** Saved tests informing "For you"; 0 means it will feel like random until more history. */
+  focusTests?: number;
 }
 
 const blurAfter = (fn: () => void) => (e: React.MouseEvent<HTMLElement>) => {
@@ -121,6 +123,7 @@ export function SidePanel({
   onCalibrate,
   onDismissNeed,
   onHome,
+  focusTests = 0,
 }: Props) {
   const [editing, setEditing] = useState(false);
   const set = (patch: Partial<TestConfig>) => onConfig({ ...config, ...patch });
@@ -181,6 +184,30 @@ export function SidePanel({
                 onClick={() => set({ numbers: !config.numbers })}
               />
             </div>
+          </div>
+
+          <div className="side-field">
+            <span className="side-field-label">Text</span>
+            <div className="side-keys" role="group" aria-label="Word selection">
+              {(
+                [
+                  ['free', 'random', 'Everyday words, no coaching'],
+                  ['focus', 'for you', focusTests > 0 ? `Biased toward your weak spots (${focusTests} tests)` : 'Needs a few finished tests to personalize'],
+                ] as [TextSource, string, string][]
+              ).map(([src, label, title]) => (
+                <Key
+                  key={src}
+                  active={config.textSource === src}
+                  disabled={custom}
+                  label={label}
+                  title={title}
+                  onClick={() => set({ textSource: src })}
+                />
+              ))}
+            </div>
+            {!custom && config.textSource === 'focus' && focusTests < 3 && (
+              <p className="side-note">Finish a few tests so For you has something to learn from.</p>
+            )}
           </div>
 
           <div className="side-field">

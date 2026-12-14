@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import { HeroKeyboard } from './HeroKeyboard';
+import { LandingShowcase } from './LandingShowcase';
 import './landing.css';
 
 interface Props {
   testHref: string;
   onTest: () => void;
+  /** Open camera setup to find the keyboard in frame. */
+  onCalibrate: () => void;
   /** A dialog is open: the keys belong to it. */
   blocked: boolean;
 }
@@ -47,7 +50,7 @@ function Typed({ text, count, caret }: { text: string; count: number; caret: boo
 }
 
 /** The front page: what the app is, and the way into a test. Lessons are in the top links. */
-export function Landing({ testHref, onTest, blocked }: Props) {
+export function Landing({ testHref, onTest, onCalibrate, blocked }: Props) {
   // It's a typing app: just start typing and you're in the test.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -74,6 +77,7 @@ export function Landing({ testHref, onTest, blocked }: Props) {
 
   return (
     <div className="landing">
+      <LandingShowcase />
       <div className="landing-head">
         <h2 className="landing-title">
           <Typed text={TITLE} count={typed} caret={inSub <= 0} />
@@ -81,6 +85,14 @@ export function Landing({ testHref, onTest, blocked }: Props) {
         <p className="landing-sub">
           <Typed text={SUB} count={Math.max(0, inSub)} caret={inSub > 0 && inSub < SUB.length} />
         </p>
+        <div className="landing-ctas">
+          <button type="button" className="landing-cta calibrate" onClick={onCalibrate} disabled={blocked}>
+            Calibrate camera
+          </button>
+          <a className="landing-cta test" href={testHref} onClick={inApp(onTest)}>
+            Start a test
+          </a>
+        </div>
       </div>
       <HeroKeyboard
         text={TITLE + SUB}

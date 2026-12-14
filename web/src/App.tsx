@@ -9,17 +9,19 @@ import { Results } from './components/Results';
 import { SidePanel } from './components/SidePanel';
 import { TypingTest } from './components/TypingTest';
 import { buildTest, DEFAULT_CONFIG, describe, moreWords, type TestConfig } from './typing/config';
+import { weakUnitsFor } from './profile/weakUnits';
 import { appendWords, applyKey, finishTimed, newTest, type TestState } from './typing/test';
 import { useHandTracking, type TrackingOptions } from './vision/useHandTracking';
 import { attributeFinger, MIN_CONFIDENCE } from './vision/fingerAttribution';
 import { expectedFingers } from './typing/fingerMap';
 import { useClipRecorder, type Clip } from './vision/useClipRecorder';
 import { boardFrom } from './vision/boardLook';
-import { buildCalibration, CAL_SEQUENCE, handsVisibleAt, learnOffset, shouldSwapHands, type CalibrationResult, type CalSample, type Calibration } from './vision/calibration';
+import { buildCalibration, CAL_SEQUENCE, handsVisibleAt, learnOffset, shouldSwapHands, type CalibrationQuality, type CalibrationResult, type CalSample, type Calibration } from './vision/calibration';
 import { CalibrationModal } from './components/CalibrationModal';
 import { KeyboardFinder } from './components/KeyboardFinder';
 import { behindHands, grayOf, takeLook, type Look } from './vision/drift';
 import { useDriftCheck } from './vision/useDriftCheck';
+import { readiness, showsFingers, type ReadyLevel } from './vision/readiness';
 import { plausible } from './vision/detectKeyboard';
 import type { KeyboardMap } from './vision/keyboardMap';
 import { AccountButton, SignInDialog } from './components/Account';
@@ -32,6 +34,7 @@ import { current } from './profile/stats';
 import { addTest, DEFAULT_GOALS, loadAccount, loadDeviceName, loadGoals, loadHistory, saveAccount, saveGoals, signIn, signOut, toRecord, type Account, type Goals } from './profile/store';
 import { CameraAsk } from './components/CameraPrompt';
 import { Landing } from './components/Landing';
+import { RecalibratePrompt } from './components/RecalibratePrompt';
 import { averageConfidence, currentEnvironment, handCoverage } from './vision/quality';
 import type { HandFrame } from './vision/fingerAttribution';
 
@@ -115,7 +118,7 @@ const NO_METRICS: DrillMetrics = { strokes: 0, accuracy: null, medianMs: null, b
 const FEEDBACK = feedbackHref(import.meta.env.VITE_FEEDBACK_URL, import.meta.env.VITE_CONTACT_EMAIL, typeof navigator === 'undefined' ? '' : navigator.userAgent);
 
 /** Settings that change the generated text (caret style does not). */
-const textKey = (c: TestConfig) => [c.mode, c.time, c.words, c.punctuation, c.numbers, c.customText].join('|');
+const textKey = (c: TestConfig) => [c.mode, c.time, c.words, c.punctuation, c.numbers, c.customText, c.textSource].join('|');
 
 /** The test a practice plan came from; null when it comes from habits over many tests. */
 type Source = { test: TestState; a: Analysis } | null;
@@ -164,7 +167,9 @@ export default function App() {
   const optsRef = useRef(options);
   optsRef.current = options;
   const [config, setConfig] = useState<TestConfig>(() => load(CONFIG_KEY, DEFAULT_CONFIG));
-  const [test, setTest] = useState<TestState>(() => buildTest(load(CONFIG_KEY, DEFAULT_CONFIG), null));
+  const [test, setTest] = useState<TestState>(() =>
+    buildTest(load(CONFIG_KEY, DEFAULT_CONFIG), null, weakUnitsFor(loadAccount()?.id ?? null)),
+  );
   const [mouseActive, setMouseActive] = useState(true);
   const testRef = useRef(test);
   testRef.current = test;
@@ -196,15 +201,15 @@ export default function App() {
     setFinding(true);
   }, [cameraReady, enableCamera]);
   const keyboardFound = useCallback(
-    (map: KeyboardMap, still: HTMLCanvasElement, hands: HandFrame | undefined) => {
+    (map: KeyboardMap, still: HTMLCanvasElement, hands: HandFrame | undefined, quality: CalibrationQuality) => {
       setFinding(false);
       const { gray, w, h } = grayOf(still, map.aspect);
       const hidden = behindHands(hands, map);
-      saveCalibration({ map, keys: 0, createdAt: Date.now(), look: takeLook(gray, w, h, map, hidden), board: boardFrom(still, map, hidden) ?? undefined });
+      saveCalibration({ map, keys: 0, createdAt: Date.now(), look: takeLook(gray, w, h, map, hidden), board: boardFrom(still, map, hidden) ?? undefined, quality });
       const swap = shouldSwapHands(map, optsRef.current.mirror);
       setOptions((o) => ({ ...o, ...PLAIN_VIEW, swapHands: swap }));
       save(PLAIN_VIEW_KEY, 1);
-      showToast("Calibrated. Start typing whenever you're ready.");
+      showToast("Locked in. Start typing whenever you're ready.");
     },
     [saveCalibration, showToast],
   );
@@ -240,7 +245,11 @@ export default function App() {
   fpsRef.current = tracking.fps;
   const fps = useCallback(() => fpsRef.current, []);
   const [skipCal, setSkipCal] = useState(false); // "Not now", until the next visit
-  const calibrated = !!calibration && drift.need !== 'moved';
+  // How far to trust finger results right now: the one answer results, live flashes and saved stats go by.
+  const ready = useMemo(() => readiness(calibration, drift.state), [calibration, drift.state]);
+  const readyRef = useRef(ready);
+  readyRef.current = ready;
+  const calibrated = showsFingers(ready.level);
 
   // Record hand landmarks for the whole test so the analysis can work out
   // which finger pressed each key. Analysis runs once, when the test ends.
@@ -251,7 +260,7 @@ export default function App() {
     if (!started) released.current.clear();
   }, [started, test.words]);
   if (import.meta.env.DEV) (window as unknown as { __atl: unknown }).__atl = { recorder, where: tracking.where }; // dev-only test hook
-  const [result, setResult] = useState<{ test: TestState; a: Analysis; frames: HandFrame[]; calibrated: boolean } | null>(null);
+  const [result, setResult] = useState<{ test: TestState; a: Analysis; frames: HandFrame[]; calibrated: boolean; ready: ReadyLevel; reasons: string[] } | null>(null);
   useEffect(() => {
     if (started && !finished) recorder.start();
   }, [started, finished, recorder]);
@@ -262,7 +271,8 @@ export default function App() {
     const known = calibrated ? calibrationRef.current : null; // a map that no longer fits is worse than none
     const map = known ? learnOffset(known.map, test.keystrokes, frames, aspect) : null;
     if (known && map && map !== known.map) saveCalibration({ ...known, map });
-    setResult({ test, a: analyze(test, frames, aspect, map), frames, calibrated: !!map });
+    const r = readyRef.current;
+    setResult({ test, a: analyze(test, frames, aspect, map), frames, calibrated: !!map && showsFingers(r.level), ready: map ? r.level : 'unready', reasons: r.reasons });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [finished]);
   const analysis = finished && result?.test === test ? result.a : null;
@@ -299,6 +309,11 @@ export default function App() {
   signingInRef.current = signingIn;
   const accountRef = useRef(account);
   accountRef.current = account;
+  // Weak units for "For you" text — refresh after each saved result.
+  const [focusTick, setFocusTick] = useState(0);
+  const weak = useMemo(() => weakUnitsFor(account?.id ?? null), [account?.id, focusTick]);
+  const weakRef = useRef(weak);
+  weakRef.current = weak;
   const dropRunningTest = useCallback(() => setTest((t) => (t.startedAt !== null && t.finishedAt === null ? newTest(t.words, t.timeLimitS) : t)), []);
   const wantsGoals = useRef(false); // signing in from "Set a goal" carries on to the goals
   const askSignIn = useCallback((forGoals = false) => {
@@ -353,6 +368,7 @@ export default function App() {
     if (!result || practiceRef.current || result.a.strokes < 10) return;
     const saved = addTest(accountRef.current?.id ?? null, toRecord(result.a, describe(config, null), result.calibrated, Date.now(), summarise(result.test, released.current)));
     if (!saved) showToast("This test couldn't be saved: your browser's storage is full or blocked.");
+    else setFocusTick((n) => n + 1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [result]);
   // What keeps slowing this person down, signed in or not. Runs after the test above is saved.
@@ -378,7 +394,7 @@ export default function App() {
   }, []);
   const exitPractice = useCallback(() => {
     setPractice(null);
-    setTest(buildTest(config, null));
+    setTest(buildTest(config, null, weakRef.current));
   }, [config]);
   // The verdict for a finished drill round, recorded once.
   const drillRound = practice && analysis ? (() => {
@@ -428,7 +444,7 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [finished]);
 
-  const startNew = useCallback((c: TestConfig) => setTest(buildTest(c, null)), []);
+  const startNew = useCallback((c: TestConfig) => setTest(buildTest(c, null, weakRef.current)), []);
 
   /** Leave results, practice or another page for a fresh typing test. */
   const goTest = useCallback(() => {
@@ -493,7 +509,7 @@ export default function App() {
   }, [test.timeLimitS, started, finished]);
   useEffect(() => {
     if (!finished && test.timeLimitS !== null && test.words.length - test.input.length < 40) {
-      setTest((t) => appendWords(t, moreWords(config, null, 50)));
+      setTest((t) => appendWords(t, moreWords(config, null, 50, weakRef.current)));
     }
   }, [test.input.length, test.words.length, test.timeLimitS, finished, config]);
 
@@ -597,7 +613,8 @@ export default function App() {
       if (key.length === 1 && expectedFingers(key).length) {
         window.setTimeout(() => {
           const a = attributeFinger(tracking.recorderRef.current.recent, t, key, tracking.aspectRef.current, calibrationRef.current?.map ?? null);
-          if (!a || a.confidence < MIN_CONFIDENCE) return;
+          // No live "wrong finger" claims while the keyboard map can't be trusted.
+          if (!a || a.confidence < MIN_CONFIDENCE || !showsFingers(readyRef.current.level)) return;
           const ok = expectedFingers(key).includes(a.finger);
           tracking.flashFinger(a.finger, ok, `${key === ' ' ? '␣' : key}${ok ? '' : ' ✕'}`);
         }, 160);
@@ -621,6 +638,8 @@ export default function App() {
   const onTest = page === 'test';
   const calNeed = drift.need === 'never' && skipCal ? null : drift.need;
   const dismissNeed = drift.need === 'never' ? () => setSkipCal(true) : drift.accept;
+  // Loud prompt whenever calibration is missing or the live picture no longer matches.
+  const showRecalibrate = cameraReady && !finding && !cal && !!calNeed;
 
   return (
     <div className={`app ${page === 'home' ? 'home' : ''} ${analysis || !onTest ? '' : 'stage'} ${onTest ? 'with-side' : ''} ${page === 'lessons' ? 'wide' : ''} ${focus ? 'focus' : ''} ${cameraReady ? 'has-camera' : ''}`}>
@@ -642,6 +661,7 @@ export default function App() {
           onCalibrate={findKeyboard}
           onDismissNeed={dismissNeed}
           onHome={goHome}
+          focusTests={weak.fromTests}
         />
       )}
 
@@ -666,19 +686,6 @@ export default function App() {
           )}
           <div className="topbar-tools">
             <nav className="top-nav" aria-label="Main">
-              {!onTest && (
-                <a
-                  href={TEST_HASH}
-                  onClick={(e) => {
-                    if (e.ctrlKey || e.metaKey || e.shiftKey) return;
-                    e.preventDefault();
-                    e.currentTarget.blur();
-                    goTest();
-                  }}
-                >
-                  Typing test
-                </a>
-              )}
               <a
                 href={LESSONS_HASH}
                 className={page === 'lessons' ? 'active' : undefined}
@@ -708,7 +715,7 @@ export default function App() {
               </Suspense>
             )}
             {page === 'home' ? (
-              <Landing testHref={TEST_HASH} onTest={openTest} blocked={signingIn} />
+              <Landing testHref={TEST_HASH} onTest={openTest} onCalibrate={findKeyboard} blocked={signingIn} />
             ) : page === 'lessons' ? (
               <ErrorScreen inline>
                 <Suspense fallback={<p className="lessons-sub">Loading lessons…</p>}>
@@ -773,7 +780,7 @@ export default function App() {
                 onNext={practice.idx + 1 < practice.plan.length ? nextDrill : null}
                 onExit={exitPractice}
               >
-                <Results a={analysis} label={`practice · ${drillRound.drill.title}`} clip={clip?.test === test ? clip.clip : null} frames={result?.frames ?? []} startedAt={test.startedAt ?? 0} calibrated={calibrated} onCalibrate={findKeyboard} onDownloadData={downloadData} cameraOff={!cameraReady} onEnableCamera={enableCamera} vision={vision} mirror={options.mirror} firstPerson={options.firstPerson} />
+                <Results a={analysis} label={`practice · ${drillRound.drill.title}`} clip={clip?.test === test ? clip.clip : null} frames={result?.frames ?? []} startedAt={test.startedAt ?? 0} calibrated={calibrated} ready={result?.ready} readyReasons={result?.reasons} onCalibrate={findKeyboard} onDownloadData={downloadData} cameraOff={!cameraReady} onEnableCamera={enableCamera} vision={vision} mirror={options.mirror} firstPerson={options.firstPerson} />
               </PracticeResult>
             ) : analysis ? (
               <Results
@@ -785,6 +792,8 @@ export default function App() {
                 progress={progress}
                 onPractice={(idx) => plan && startDrill({ plan, idx, source: { test, a: analysis } })}
                 calibrated={calibrated}
+                ready={result?.ready}
+                readyReasons={result?.reasons}
                 onCalibrate={findKeyboard}
                 habits={habits}
                 speedGoal={account ? goals.wpm : null}
@@ -846,6 +855,12 @@ export default function App() {
       </div>
       {camera === 'ask' && page === 'test' && !signingIn && <CameraAsk onAllow={enableCamera} onDecline={disableCamera} />}
       {signingIn && <SignInDialog onAccount={enter} onClose={() => setSigningIn(false)} />}
+      <RecalibratePrompt
+        open={showRecalibrate}
+        reason={calNeed === 'never' ? 'never' : calNeed === 'unknown' ? 'unknown' : 'moved'}
+        onRecalibrate={findKeyboard}
+        onDismiss={dismissNeed}
+      />
       {finding && (
         <KeyboardFinder
           videoRef={tracking.videoRef}

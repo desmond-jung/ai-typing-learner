@@ -5,6 +5,8 @@ import { learnOffset, shouldSwapHands } from './vision/calibration';
 import { detectKeyboard, plausible, snapToKeys } from './vision/detectKeyboard';
 import { attributeFinger, type HandFrame } from './vision/fingerAttribution';
 import { applyH, keyPosition, LAYOUT, mapFromPicture, type Homography, type Pt } from './vision/keyboardMap';
+import { placementFraming } from './vision/framing';
+import { SURE_DETECTION } from './vision/readiness';
 
 const W = 960;
 const H = 540;
@@ -39,6 +41,17 @@ describe('finding the keyboard in a picture', { timeout: 30000 }, () => {
       expect(d.matched).toBeGreaterThan(40); // no letters on these, so confidence stays low
       expect(worst(d.h, h)).toBeLessThan(6); // pixels; keys are about 40 wide
     }
+  });
+
+  it('is not sure of itself without letters to read, so the person is asked to check', () => {
+    const d = detectKeyboard([draw(ABOVE)], W, H, null)!;
+    expect(d.confidence).toBeLessThan(SURE_DETECTION);
+  });
+
+  it('never reports a board cut off at the edge as fully framed', () => {
+    const cut: Homography = [44, 3, -90, 1, 43, 180, 0, 0.004]; // the left few keys are out of the picture
+    const d = detectKeyboard([draw(cut)], W, H, null);
+    if (d) expect(placementFraming(d.h, W, H).framing).toBe('clipped');
   });
 
   it('finds nothing in a picture without a keyboard', () => {

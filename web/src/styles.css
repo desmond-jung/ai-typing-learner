@@ -253,10 +253,11 @@ a.side-brand .side-key-cap { gap: 0; } /* "Sly" and "Type" are one word */
 @media (max-width: 900px) { .tiles { grid-template-columns: repeat(3, 1fr); } }
 @media (max-width: 560px) { .tiles { grid-template-columns: repeat(2, 1fr); } }
 .results-hero { display: flex; flex-direction: column; gap: 10px; }
-.hero-main { display: grid; grid-template-columns: 1.3fr 1fr 1fr 1fr; gap: 12px; }
+.hero-main { display: grid; grid-template-columns: 1.35fr repeat(3, minmax(0, 1fr)); gap: 12px; }
 .hero-value { font-size: 52px; line-height: 1; color: var(--accent); font-weight: 650; letter-spacing: -0.04em; }
 .hero-stat { font-size: 30px; line-height: 1.1; font-weight: 620; letter-spacing: -0.02em; }
 .hero-sub { margin: 0; color: var(--text-secondary); font-size: 14px; }
+.hero-sub .c-ok, .hero-sub .c-bad { font-variant-numeric: tabular-nums; }
 @media (max-width: 920px) { .hero-main { grid-template-columns: repeat(2, minmax(0, 1fr)); } .hero-value { font-size: 44px; } .hero-stat { font-size: 24px; } }
 .tile { background: var(--surface-1); border-radius: var(--radius); padding: 14px 16px; }
 .tile-label { font-size: 12px; color: var(--text-secondary); }
@@ -361,10 +362,17 @@ button.cfg:disabled { opacity: 0.35; }
 .c-bad { color: var(--bad-ink); }
 .test-label { display: flex; justify-content: space-between; align-items: center; gap: 12px; color: var(--text-secondary); font-size: 13px; flex-wrap: wrap; }
 .quick-wrong { display: flex; flex-direction: column; gap: 10px; }
+.quick-wrong .card-header { align-items: flex-start; margin-bottom: 2px; }
+.quick-wrong .card-header h3 { margin: 0; }
+.quick-wrong-lead { margin: 0; color: var(--text-secondary); font-size: 13px; }
 .quick-patterns { margin: 0; padding: 0 0 0 18px; display: flex; flex-direction: column; gap: 6px; }
 .quick-patterns li { color: var(--text-primary); }
 .mini-keys { display: flex; gap: 6px; flex-wrap: wrap; min-height: 28px; align-items: center; }
-.results-practice-cta { align-self: flex-start; padding: 9px 16px; border-radius: 10px; font-size: 14px; }
+.results-practice-cta { flex: none; padding: 8px 14px; border-radius: 10px; font-size: 13px; white-space: nowrap; }
+@media (max-width: 640px) {
+  .quick-wrong .card-header { flex-direction: column; align-items: stretch; }
+  .results-practice-cta { width: 100%; text-align: center; white-space: normal; }
+}
 .results-tabs { width: fit-content; max-width: 100%; overflow-x: auto; }
 .results-tabs button { white-space: nowrap; }
 .chart-wrap { position: relative; width: 100%; }
@@ -415,6 +423,8 @@ button.cfg:disabled { opacity: 0.35; }
 .focus-groups ul { list-style: none; margin: 0; padding: 0; }
 .focus-hint { font-size: 12px; color: var(--text-secondary); margin: 2px 0 8px; }
 .focus-none { font-size: 13px; color: var(--text-secondary); margin: 0; }
+.focus-camera-need { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.focus-camera-need .link { font-size: 13px; }
 .focus-row { display: flex; gap: 12px; align-items: baseline; padding: 7px 0; border-top: 1px solid var(--border); font-size: 14px; }
 .focus-targets { display: flex; gap: 4px; flex-wrap: wrap; flex: none; max-width: 45%; min-width: 44px; }
 .focus-targets kbd { font-size: 14px; }
@@ -562,7 +572,7 @@ button.link:hover { background: none; color: var(--ink); }
    the feed packs under the nav (no dead space above) and the typing text sits right under it. */
 .app.stage {
   --ease: 0.7s cubic-bezier(0.3, 0.8, 0.3, 1);
-  --w: min(100%, 720px);
+  --w: min(100%, 980px);
   max-width: none; min-height: 100vh; padding-bottom: 16px; display: flex; flex-direction: column;
 }
 .app.with-side.stage {
