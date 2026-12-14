@@ -92,7 +92,7 @@ export function Tutorial({ camera, blocked }: { camera: Camera; blocked: boolean
     store.session();
     const known = new Set([...introducedKeys(state), k]);
     const round = microText(k, known);
-    show({ at: 'practice', back, p: { title: `Practise ${keyLabel(k)}`, lesson: PRACTICE, known, only: [{ kind: 'pattern-repeat', text: round }, { kind: 'pattern-repeat', text: round }] } });
+    show({ at: 'practice', back, p: { title: `Practice ${keyLabel(k)}`, lesson: PRACTICE, known, only: [{ kind: 'pattern-repeat', text: round }, { kind: 'pattern-repeat', text: round }] } });
   };
 
   // ---------- finishing things ----------

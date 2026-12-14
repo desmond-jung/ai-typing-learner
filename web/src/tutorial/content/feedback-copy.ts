@@ -57,7 +57,7 @@ export const COPY = {
     `Three times now, your ${fingerWords(used)} has taken ${keyLabel(key)}. Ten slow ones with your ${fingerWords(want)}.`,
   session: {
     warmup: 'A minute on the keys you are still learning.',
-    suggest: "You've practised for 15 minutes. This is a good place to stop.",
+    suggest: "You've practiced for 15 minutes. This is a good place to stop.",
     firm: "That's 20 minutes. Stop here: your fingers learn more from a rest than from another lesson.",
     tooLate: "There isn't time for a new lesson in this session. Start it fresh next time.",
   },

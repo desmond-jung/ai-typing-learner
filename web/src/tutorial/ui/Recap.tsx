@@ -40,7 +40,7 @@ export function Recap({ outcome, lines, states, os, note, next, onKey, onHome }:
           </dl>
         </section>
         <section className="card">
-          <KeyMap os={os} states={states} can={(k) => states[k] === 'yellow'} onKey={onKey} hint={(k) => (states[k] === 'yellow' ? 'click to practise' : '')} />
+          <KeyMap os={os} states={states} can={(k) => states[k] === 'yellow'} onKey={onKey} hint={(k) => (states[k] === 'yellow' ? 'click to practice' : '')} />
           <StateLegend />
         </section>
       </div>

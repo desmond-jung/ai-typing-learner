@@ -1,6 +1,6 @@
 /* The lessons section. Colours and spacing come from the app's own styles. */
 .tut { width: 100%; --yellow: #f4c542; --yellow-soft: #fdf0c8; --green-soft: #d3efdb; --gap: 16px; }
-.tut.contrast { --text-secondary: #2a2420; --text-dim: #544b44; --border: #6b6058; --accent: #b23c0c; --surface-1: #fff; --bg: #fff; --surface-2: #f4f1ec; --yellow-soft: #ffdf70; --green-soft: #9be0b0; --warning: #6b4500; }
+.tut.contrast { --text-secondary: #17181c; --text-dim: #40444e; --border: #5b606b; --accent: #7c2f03; --surface-1: #fff; --bg: #fff; --surface-2: #eef0f3; --yellow-soft: #ffdf70; --green-soft: #9be0b0; --warning: #6b4500; }
 .tut p { margin: 0; }
 .t-loading { color: var(--text-secondary); text-align: center; margin: 80px 0; }
 .t-page { max-width: 1180px; margin: 8px auto 0; display: flex; flex-direction: column; gap: 20px; }
@@ -67,7 +67,7 @@
   display: grid; grid-template-columns: auto 1fr auto; gap: 12px 14px; align-items: center;
   padding: 12px 14px; border-radius: 12px; background: var(--surface-2); border: 1px solid transparent;
 }
-.t-lesson-row.next { background: var(--accent-soft); border-color: rgba(232, 98, 44, 0.35); }
+.t-lesson-row.next { background: var(--accent-soft); border-color: rgba(176, 74, 11, 0.35); }
 .t-lesson-row.locked { opacity: 0.55; }
 .t-lesson-row.passed .t-lesson-num, .t-lesson-row.mastered .t-lesson-num {
   background: var(--green-soft); color: var(--good-ink);
@@ -114,7 +114,7 @@ button.t-key:focus-visible { outline-offset: -2px; border-radius: 6px; }
 .t-steps li.now { background: var(--accent-soft); color: var(--accent-ink); }
 .t-pop { position: absolute; z-index: 20; right: 0; top: calc(100% + 8px); width: min(340px, 100%); background: var(--surface-1); border: 1px solid var(--border); border-radius: 16px; box-shadow: var(--float); padding: 18px 20px; display: flex; flex-direction: column; gap: 14px; }
 .t-main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(220px, 26%); gap: 12px; min-height: 0; }
-.t-stage-wrap { position: relative; min-width: 0; min-height: 0; border-radius: var(--radius); overflow: hidden; background: radial-gradient(ellipse at 50% 35%, #fffdf8, #ebe4d7); border: 1px solid var(--border); }
+.t-stage-wrap { position: relative; min-width: 0; min-height: 0; border-radius: var(--radius); overflow: hidden; background: radial-gradient(ellipse at 50% 35%, #ffffff, #d5d9e0); border: 1px solid var(--border); }
 .contrast .t-stage-wrap { background: #fff; }
 .t-stage { position: absolute; inset: 0; touch-action: none; }
 .t-stage canvas { display: block; }
@@ -123,13 +123,13 @@ button.t-key:focus-visible { outline-offset: -2px; border-radius: 6px; }
 .t-see-tools { position: absolute; left: 14px; bottom: 14px; display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--text-secondary); flex-wrap: wrap; }
 .t-seg { display: inline-flex; background: var(--surface-2); border-radius: 99px; padding: 3px; align-self: flex-start; }
 .t-seg button { background: none; color: var(--text-secondary); padding: 5px 13px; font-size: 13px; }
-.t-seg button[aria-pressed='true'] { background: var(--surface-1); color: var(--text-primary); box-shadow: 0 1px 3px rgba(60, 40, 20, 0.15); }
-.t-over { position: absolute; inset: auto 0 0; padding: 18px 22px; background: rgba(42, 36, 32, 0.92); color: #fff; }
+.t-seg button[aria-pressed='true'] { background: var(--surface-1); color: var(--text-primary); box-shadow: 0 1px 3px rgba(20, 26, 45, 0.15); }
+.t-over { position: absolute; inset: auto 0 0; padding: 18px 22px; background: rgba(23, 24, 28, 0.92); color: #fff; }
 .t-over p { opacity: 0.85; font-size: 14px; }
 .t-side { display: flex; flex-direction: column; gap: 12px; min-height: 0; min-width: 0; }
-.t-live { margin: 0; border-radius: var(--radius); overflow: hidden; background: #2a2420; border: 3px solid transparent; min-height: 0; display: flex; flex-direction: column; transition: border-color 0.2s; }
+.t-live { margin: 0; border-radius: var(--radius); overflow: hidden; background: #17181c; border: 3px solid transparent; min-height: 0; display: flex; flex-direction: column; transition: border-color 0.2s; }
 .t-live canvas { width: 100%; min-height: 0; aspect-ratio: var(--cam-ar, 1.7778); object-fit: contain; display: block; }
-.t-live figcaption { display: flex; justify-content: space-between; gap: 8px; padding: 6px 12px 7px; font-size: 12.5px; color: #ede5dc; font-variant-numeric: tabular-nums; }
+.t-live figcaption { display: flex; justify-content: space-between; gap: 8px; padding: 6px 12px 7px; font-size: 12.5px; color: #e4e7ec; font-variant-numeric: tabular-nums; }
 .t-live .gone { color: #ffc66b; }
 .t-live.degraded { border-color: #e8a33d; }
 .t-live.lost { border-color: #e23a50; }
@@ -165,7 +165,7 @@ button.t-key:focus-visible { outline-offset: -2px; border-radius: 6px; }
 .t-text .t-check-slip { text-decoration: underline dotted var(--blue) 2px; text-underline-offset: 4px; }
 .t-progress { display: flex; gap: 22px; font-size: 14px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 .t-progress strong { color: var(--text-primary); font-size: 16px; }
-.t-veil { position: fixed; inset: 0; z-index: 30; background: rgba(42, 36, 32, 0.35); display: grid; place-items: center; padding: 16px; }
+.t-veil { position: fixed; inset: 0; z-index: 30; background: rgba(23, 24, 28, 0.35); display: grid; place-items: center; padding: 16px; }
 .t-choice { background: var(--surface-1); border-radius: 20px; box-shadow: var(--float); padding: 24px 26px; width: min(440px, 100%); }
 .t-choice h3 { font-size: 20px; }
 .t-choice p { margin: 8px 0 18px; color: var(--text-secondary); }

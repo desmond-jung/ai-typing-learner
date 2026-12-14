@@ -230,7 +230,7 @@ export class LessonEngine {
     if (!charFor(k.code) || this.o.clock.now() < this.acceptFrom) return;
     const t = this.target();
     if (!t) return;
-    // Editing keys only count where they're being practised.
+    // Editing keys only count where they're being practiced.
     if (['Backspace', 'Enter', 'Tab'].includes(k.code) && k.code !== t.key) return;
 
     const index = this.s.pos;

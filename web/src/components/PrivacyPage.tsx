@@ -1,13 +1,22 @@
 import { useState } from 'react';
 import { GOOGLE_CLIENT_ID } from '../profile/google';
 import { deleteEverything } from '../profile/wipe';
+import { AstryxScope, Button, ConfirmDialog } from '../ui';
 
 /** Where privacy questions go. Set VITE_CONTACT_EMAIL for a published site. */
 const CONTACT: string | undefined = import.meta.env.VITE_CONTACT_EMAIL || undefined;
 const UPDATED = '3 December 2026';
 
 /** What the app does with people's data. Keep it true: change it when the app changes. */
-export function PrivacyPage({ onBack }: { onBack: () => void }) {
+export function PrivacyPage(props: { onBack: () => void }) {
+  return (
+    <AstryxScope>
+      <PrivacyText {...props} />
+    </AstryxScope>
+  );
+}
+
+function PrivacyText({ onBack }: { onBack: () => void }) {
   const [sure, setSure] = useState(false);
   const wipe = () => {
     deleteEverything();
@@ -66,20 +75,15 @@ export function PrivacyPage({ onBack }: { onBack: () => void }) {
 
       <h3>Deleting your data</h3>
       <p>This removes every result, goal, setting, camera setup and lesson saved by this app in this browser. It can't be undone.</p>
-      {sure ? (
-        <div className="actions">
-          <button className="danger" onClick={wipe}>
-            Yes, delete it all
-          </button>
-          <button className="secondary" onClick={() => setSure(false)}>
-            Keep it
-          </button>
-        </div>
-      ) : (
-        <button className="secondary" onClick={() => setSure(true)}>
-          Delete everything saved in this browser
-        </button>
-      )}
+      <Button label="Delete everything saved in this browser" variant="secondary" onClick={() => setSure(true)} />
+      <ConfirmDialog
+        isOpen={sure}
+        onClose={() => setSure(false)}
+        title="Delete everything?"
+        description="Every result, goal, setting, camera setup and lesson saved in this browser will be removed. This can't be undone."
+        confirmLabel="Yes, delete it all"
+        onConfirm={wipe}
+      />
 
       {CONTACT && (
         <>

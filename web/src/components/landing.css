@@ -1,0 +1,40 @@
+/* The front page: a headline, and a keyboard underneath that holds the ways in. */
+.app.home {
+  max-width: none; padding: 0; height: 100vh; height: 100dvh; min-height: 600px;
+  background: radial-gradient(75% 55% at 50% 8%, #ffffff, transparent 75%), linear-gradient(#eceef1, #d3d7de);
+}
+.app.home .stage-body, .app.home .layout, .app.home .main-col { display: flex; flex-direction: column; min-height: 0; gap: 0; }
+.app.home .stage-body { height: 100%; }
+.app.home .layout, .app.home .main-col, .landing { flex: 1; }
+.app.home .site-footer { margin: 0; padding: 0 0 10px; }
+.app.home .site-footer a { color: var(--text-dim); }
+
+.landing { display: flex; flex-direction: column; min-height: 0; padding: 0 clamp(8px, 2vw, 24px); text-align: center; }
+.landing-head { position: relative; width: 100%; max-width: 1100px; margin: 0 auto; padding: clamp(10px, 4vh, 48px) 0 clamp(12px, 3vh, 32px); }
+.landing-title { max-width: 18ch; margin: 0 auto; font-size: clamp(30px, min(5vw, 8vh), 66px); font-weight: 900; line-height: 0.98; letter-spacing: -0.05em; text-transform: uppercase; text-wrap: balance; }
+.landing-sub { margin: clamp(8px, 1.6vh, 16px) auto 0; font-size: clamp(14px, 1.3vw, 17px); color: var(--text-secondary); max-width: 62ch; text-wrap: balance; }
+.landing-untyped { color: transparent; }
+/* takes no room, so the lines don't reflow as it passes */
+.landing-caret { position: relative; }
+.landing-caret::after { content: ''; position: absolute; left: 0.02em; bottom: -0.12em; width: max(2px, 0.06em); height: 1em; background: var(--accent); animation: landing-blink 1s steps(1) infinite; }
+@keyframes landing-blink { 50% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .landing-caret { display: none; } }
+
+/* ---------- the keyboard ---------- */
+.kb { flex: 1; min-height: 260px; display: flex; flex-direction: column; width: 100%; max-width: 1280px; margin: 0 auto; }
+.kb-view { position: relative; flex: 1; min-height: 200px; }
+/* the fade stops the keyboard's shadow ending in a hard line */
+.kb-view canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; -webkit-mask-image: linear-gradient(#000 90%, transparent); mask-image: linear-gradient(#000 90%, transparent); }
+/* real links, laid exactly over the two button keys; the 3D key shows the lettering */
+.kb-link { position: absolute; border-radius: 8px; outline-offset: 4px; }
+.kb-link:focus-visible { outline: 2px solid var(--blue); }
+.kb-link-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.kb-buttons { display: flex; flex-direction: column; gap: 10px; width: min(340px, 100%); margin: 0 auto 12px; }
+.kb-button { padding: 13px 18px; border-radius: 12px; font-weight: 700; text-decoration: none; background: var(--surface-2); color: var(--text-primary); box-shadow: inset 0 0 0 1px var(--border); }
+.kb-button.test { background: var(--accent); color: #fff; box-shadow: none; }
+@media (max-width: 760px) { .kb { min-height: 0; } .kb { justify-content: center; } .kb-view { flex: none; min-height: 0; aspect-ratio: 2.3; margin-bottom: 20px; } }
+
+/* the logo and links along the top */
+.app.home .topbar { display: flex; align-items: center; justify-content: space-between; width: 100%; margin: 0; padding: 16px clamp(14px, 2.6vw, 44px) 0; }
+.app.home .topbar h1 { font-size: 20px; }
+

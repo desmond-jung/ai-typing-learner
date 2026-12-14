@@ -19,7 +19,7 @@ function CustomTextDialog({ initial, onSave, onClose }: { initial: string; onSav
     <div className="dialog-backdrop" onMouseDown={onClose}>
       <div className="dialog" role="dialog" aria-label="Custom text" onMouseDown={(e) => e.stopPropagation()}>
         <h3>Custom text</h3>
-        <p className="card-sub">Paste or write anything to practise on. Line breaks and extra spaces are collapsed.</p>
+        <p className="card-sub">Paste or write anything to practice on. Line breaks and extra spaces are collapsed.</p>
         <textarea
           ref={ref}
           value={text}

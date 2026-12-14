@@ -3,7 +3,7 @@ import App from './App';
 import { ErrorScreen } from './components/ErrorScreen';
 import '@fontsource-variable/inter';
 import '@fontsource-variable/jetbrains-mono';
-import './styles.css';
+import './index.css';
 
 createRoot(document.getElementById('root')!).render(
   <ErrorScreen>

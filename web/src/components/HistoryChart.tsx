@@ -5,7 +5,7 @@ import type { TestRecord } from '../profile/store';
 const H = 330;
 const M = { top: 18, right: 18, bottom: 30, left: 44 };
 const LINE = '#2470d6';
-const GOAL = '#e8622c';
+const GOAL = '#b04a0b';
 const SMOOTH = 5; // tests averaged for the line
 
 const day = (t: number) => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });

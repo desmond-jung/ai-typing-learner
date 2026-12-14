@@ -1,0 +1,29 @@
+/* Order of the style layers, lowest first. Our own stylesheet sits below Astryx, so an Astryx
+   component keeps its own look even where our older global rules (like `button { … }`) match it. */
+@layer reset, legacy, astryx-base, astryx-theme, app;
+
+@import './styles.css' layer(legacy);
+
+/* The theme wrapper adds no page of its own: the page keeps its font, size and colour. */
+@layer app {
+  [data-astryx-theme] {
+    font: inherit;
+    color: inherit;
+  }
+}
+
+/* The theme styles bare headings, paragraphs and so on. Keep what this app always had: the
+   browser's own sizes, inheriting the font, colour and spacing from where they sit. */
+@layer legacy {
+  h1 { font-size: 2em; }
+  h2 { font-size: 1.5em; }
+  h3 { font-size: 1.17em; }
+  h4 { font-size: 1em; }
+  h5 { font-size: 0.83em; }
+  h6 { font-size: 0.67em; }
+  h4, h5, h6 { font-weight: bold; }
+  h1, h2, h3, h4, h5, h6 { font-family: inherit; line-height: inherit; color: inherit; }
+  p { font: inherit; color: inherit; }
+  small { font-size: smaller; font-weight: inherit; line-height: inherit; color: inherit; }
+  pre { font-family: monospace; font-size: 13px; line-height: inherit; }
+}

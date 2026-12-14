@@ -34,7 +34,7 @@ class LessonClock implements Clock {
 const STEPS: { phase: Phase[]; name: string }[] = [
   { phase: ['see'], name: 'Watch' },
   { phase: ['mirror'], name: 'Copy' },
-  { phase: ['do'], name: 'Practise' },
+  { phase: ['do'], name: 'Practice' },
   { phase: ['lock', 'micro', 'step-back', 'tracking-check'], name: 'Check' },
 ];
 const TYPING: Phase[] = ['do', 'lock', 'micro', 'step-back'];

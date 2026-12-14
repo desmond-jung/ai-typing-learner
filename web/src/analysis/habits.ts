@@ -329,7 +329,7 @@ function trendOf(points: Point[]): Trend {
   return z < -2 && d < -0.08 ? 'improving' : z > 2 && d > 0.08 ? 'worse' : 'steady';
 }
 
-// Pairs in words people actually type, to find similar ones to practise.
+// Pairs in words people actually type, to find similar ones to practice.
 const PAIRS_IN_WORDS = (() => {
   const m = new Map<string, number>();
   for (const w of new Set(WORDS)) for (let i = 1; i < w.length; i++) m.set(w.slice(i - 1, i + 1), (m.get(w.slice(i - 1, i + 1)) ?? 0) + 1);

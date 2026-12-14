@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { analyze, type Analysis } from './analysis/analyze';
 import { findHabits, summarise, type HabitReport } from './analysis/habits';
 import { buildPlan, drillText, evaluateDrill, loadProgress, measureDrill, recordAttempt, type Drill, type DrillMetrics, type ProgressMap } from './analysis/practice';
@@ -23,7 +24,6 @@ import { plausible } from './vision/detectKeyboard';
 import type { KeyboardMap } from './vision/keyboardMap';
 import { AccountButton, SignInDialog } from './components/Account';
 import { Profile } from './components/Profile';
-import { PrivacyPage } from './components/PrivacyPage';
 import { feedbackHref } from './profile/feedback';
 import { ErrorScreen } from './components/ErrorScreen';
 import { forgetGoogle } from './profile/google';
@@ -31,10 +31,14 @@ import { compareWithGoals, orderForGoals } from './profile/goalTips';
 import { current } from './profile/stats';
 import { addTest, DEFAULT_GOALS, loadAccount, loadDeviceName, loadGoals, loadHistory, saveAccount, saveGoals, signIn, signOut, toRecord, type Account, type Goals } from './profile/store';
 import { CameraAsk } from './components/CameraPrompt';
+import { Landing } from './components/Landing';
 import { averageConfidence, currentEnvironment, handCoverage } from './vision/quality';
 import type { HandFrame } from './vision/fingerAttribution';
 
 const Tutorial = lazy(() => import('./tutorial/ui/Tutorial').then((m) => ({ default: m.Tutorial })));
+// These use Astryx, which is big: they load only when first shown.
+const PrivacyPage = lazy(() => import('./components/PrivacyPage').then((m) => ({ default: m.PrivacyPage })));
+const Notice = lazy(() => import('./ui/Notice').then((m) => ({ default: m.Notice })));
 
 const OPTIONS_KEY = 'atl.trackingOptions';
 const CONFIG_KEY = 'atl.testConfig';
@@ -47,21 +51,24 @@ const PLAIN_VIEW = { showOverlay: false, showKeyMap: false };
 const ROUGH_FIT = 0.7;
 const PROFILE_HASH = '#profile';
 const LESSONS_HASH = '#lessons';
+const TEST_HASH = '#test';
 const PRIVACY_HASH = '#privacy';
-type Page = 'test' | 'profile' | 'lessons' | 'privacy';
+type Page = 'home' | 'test' | 'profile' | 'lessons' | 'privacy';
 const deviceKey = (o: TrackingOptions) => o.deviceId ?? 'default';
 
 function pageFromHash(): Page {
   if (location.hash === PROFILE_HASH && loadAccount()) return 'profile';
   if (location.hash === LESSONS_HASH) return 'lessons';
   if (location.hash === PRIVACY_HASH) return 'privacy';
-  return 'test';
+  if (location.hash === TEST_HASH) return 'test';
+  return 'home';
 }
 
 function hashFor(page: Page): string {
   if (page === 'profile') return PROFILE_HASH;
   if (page === 'lessons') return LESSONS_HASH;
   if (page === 'privacy') return PRIVACY_HASH;
+  if (page === 'test') return TEST_HASH;
   return location.pathname + location.search;
 }
 
@@ -122,10 +129,14 @@ export default function App() {
   });
   // Every visit starts by asking about the camera. This is the app's own popup, because
   // browsers only show theirs once per site and then remember the answer.
+  const [page, setPage] = useState<Page>(pageFromHash);
+  const pageRef = useRef(page);
+  pageRef.current = page;
   const [env] = useState(currentEnvironment);
   const [camera, setCamera] = useState<'ask' | 'on' | 'off'>(env === 'unsupported' ? 'off' : 'ask');
   const cameraEnabled = camera === 'on';
-  const tracking = useHandTracking(options, cameraEnabled, camera === 'ask');
+  // The hand tracking model is large, so the front page doesn't fetch it.
+  const tracking = useHandTracking(options, cameraEnabled, camera === 'ask' && page !== 'home');
   const cameraReady = tracking.ready;
   const enableCamera = useCallback(() => {
     if (tracking.problem !== null) {
@@ -286,9 +297,6 @@ export default function App() {
   const [signingIn, setSigningIn] = useState(false);
   const signingInRef = useRef(signingIn);
   signingInRef.current = signingIn;
-  const [page, setPage] = useState<Page>(pageFromHash);
-  const pageRef = useRef(page);
-  pageRef.current = page;
   const accountRef = useRef(account);
   accountRef.current = account;
   const dropRunningTest = useCallback(() => setTest((t) => (t.startedAt !== null && t.finishedAt === null ? newTest(t.words, t.timeLimitS) : t)), []);
@@ -299,9 +307,15 @@ export default function App() {
     setSigningIn(true);
   }, [dropRunningTest]);
   const go = useCallback((to: Page) => {
-    if (to !== 'test') dropRunningTest();
-    setPage(to);
-    window.scrollTo({ top: 0 });
+    const show = () => {
+      if (to !== 'test') dropRunningTest();
+      setPage(to);
+      window.scrollTo({ top: 0 });
+    };
+    // Cross-fade to a different page, where the browser can and motion is welcome.
+    if (to === pageRef.current || !document.startViewTransition || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return show();
+    // Skipped transitions (a hidden tab, a second click) still change the page.
+    document.startViewTransition(() => flushSync(show)).ready.catch(() => {});
   }, [dropRunningTest]);
   const past = useMemo(() => (page === 'profile' && account ? loadHistory(account.id) : []), [page, account?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const open = useCallback((to: Page) => {
@@ -323,7 +337,7 @@ export default function App() {
     setGoals(loadGoals(me.id));
     setSigningIn(false);
     if (wantsGoals.current) open('profile');
-    else goHome();
+    else if (pageRef.current !== 'home') goTest();
   };
   const leave = () => {
     signOut();
@@ -416,14 +430,20 @@ export default function App() {
 
   const startNew = useCallback((c: TestConfig) => setTest(buildTest(c, null)), []);
 
-  /** The title is a home link: leave results or practice for a fresh typing test. */
-  const goHome = useCallback(() => {
+  /** Leave results, practice or another page for a fresh typing test. */
+  const goTest = useCallback(() => {
     if (calRef.current) closeCalibration();
     setFinding(false);
     setPractice(null);
     startNew(config);
     open('test');
   }, [closeCalibration, startNew, config, open]);
+  /** The title leads to the front page, leaving a fresh test behind. */
+  const goHome = useCallback(() => {
+    goTest();
+    open('home');
+  }, [goTest, open]);
+  const openTest = useCallback(() => open('test'), [open]);
 
   const statusRef = useRef(tracking.status);
   statusRef.current = tracking.status;
@@ -558,6 +578,8 @@ export default function App() {
       }
       if (testRef.current.finishedAt !== null) return;
       if (e.metaKey || e.altKey) return;
+      // A key still held down from before the test (the one that opened it) doesn't count.
+      if (e.repeat && !held.has(e.code)) return;
       let key: string | null = null;
       if (e.key === 'Backspace') key = e.ctrlKey ? 'DeleteWord' : 'Backspace';
       else if (!e.ctrlKey && e.key.length === 1) key = e.key;
@@ -601,7 +623,7 @@ export default function App() {
   const dismissNeed = drift.need === 'never' ? () => setSkipCal(true) : drift.accept;
 
   return (
-    <div className={`app ${analysis || !onTest ? '' : 'stage'} ${onTest ? 'with-side' : ''} ${page === 'lessons' ? 'wide' : ''} ${focus ? 'focus' : ''} ${cameraReady ? 'has-camera' : ''}`}>
+    <div className={`app ${page === 'home' ? 'home' : ''} ${analysis || !onTest ? '' : 'stage'} ${onTest ? 'with-side' : ''} ${page === 'lessons' ? 'wide' : ''} ${focus ? 'focus' : ''} ${cameraReady ? 'has-camera' : ''}`}>
       {onTest && (
         <SidePanel
           config={config}
@@ -625,11 +647,12 @@ export default function App() {
 
       <div className="stage-body">
         <header className="topbar">
+          {/* On the test page the logo is in the settings rail. */}
           {!onTest && (
             <h1 className="focus-hide">
               <a
                 href="/"
-                title="Back to the typing test"
+                title="Back to the front page"
                 onClick={(e) => {
                   if (e.ctrlKey || e.metaKey || e.shiftKey) return;
                   e.preventDefault();
@@ -643,6 +666,19 @@ export default function App() {
           )}
           <div className="topbar-tools">
             <nav className="top-nav" aria-label="Main">
+              {!onTest && (
+                <a
+                  href={TEST_HASH}
+                  onClick={(e) => {
+                    if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+                    e.preventDefault();
+                    e.currentTarget.blur();
+                    goTest();
+                  }}
+                >
+                  Typing test
+                </a>
+              )}
               <a
                 href={LESSONS_HASH}
                 className={page === 'lessons' ? 'active' : undefined}
@@ -665,15 +701,15 @@ export default function App() {
 
         <main className="layout">
           <div className="main-col">
-            {page === 'lessons' && tracking.status === 'error' && (
-              <div className="card camera-trouble" role="alert">
-                <span>{tracking.error}</span>
-                <button className="secondary" onClick={enableCamera}>
-                  Try the camera again
-                </button>
-              </div>
+            {/* The setup screen explains a camera that never started; this is for one that stopped in the middle of a lesson. */}
+            {page === 'lessons' && (tracking.problem === 'ended' || tracking.problem === 'frozen') && (
+              <Suspense fallback={null}>
+                <Notice status="warning" title={tracking.error} action={{ label: 'Try the camera again', onClick: enableCamera }} />
+              </Suspense>
             )}
-            {page === 'lessons' ? (
+            {page === 'home' ? (
+              <Landing testHref={TEST_HASH} onTest={openTest} blocked={signingIn} />
+            ) : page === 'lessons' ? (
               <ErrorScreen inline>
                 <Suspense fallback={<p className="lessons-sub">Loading lessons…</p>}>
                   <Tutorial
@@ -698,7 +734,9 @@ export default function App() {
                 </Suspense>
               </ErrorScreen>
             ) : page === 'privacy' ? (
-              <PrivacyPage onBack={goHome} />
+              <Suspense fallback={null}>
+                <PrivacyPage onBack={goTest} />
+              </Suspense>
             ) : page === 'profile' && account ? (
               <Profile
                 key={account.id}
@@ -720,7 +758,7 @@ export default function App() {
                   saveAccount(me);
                 }}
                 onSignOut={leave}
-                onBack={goHome}
+                onBack={goTest}
               />
             ) : analysis && practice && drillRound ? (
               <PracticeResult
@@ -762,11 +800,6 @@ export default function App() {
               />
             ) : (
               <div className="test-col">
-                {!practice && (
-                  <div className="intro focus-hide" aria-hidden={cameraReady}>
-                    <h2>Become the fastest typist you know</h2>
-                  </div>
-                )}
                 {practice && (
                   <PracticeBanner drill={practice.plan[practice.idx]} index={practice.idx} total={practice.plan.length} onExit={exitPractice} />
                 )}

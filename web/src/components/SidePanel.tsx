@@ -31,10 +31,10 @@ const blurAfter = (fn: () => void) => (e: React.MouseEvent<HTMLElement>) => {
 };
 
 const CAMERA_TOGGLES: { key: 'showOverlay' | 'mirror' | 'firstPerson' | 'swapHands' | 'showKeyMap'; label: string; title?: string }[] = [
-  { key: 'showOverlay', label: 'Tracking overlay' },
+  { key: 'showOverlay', label: 'Overlay', title: 'Tracking overlay' },
   { key: 'mirror', label: 'Mirror' },
-  { key: 'firstPerson', label: 'First-person', title: 'Hands at the bottom, fingers pointing up' },
-  { key: 'swapHands', label: 'Swap left / right' },
+  { key: 'firstPerson', label: '1st person', title: 'Hands at the bottom, fingers pointing up' },
+  { key: 'swapHands', label: 'Swap L/R', title: 'Swap left / right' },
   { key: 'showKeyMap', label: 'Key map', title: 'Show where the app thinks each key is' },
 ];
 
@@ -46,7 +46,7 @@ function CustomTextDialog({ initial, onSave, onClose }: { initial: string; onSav
     <div className="dialog-backdrop" onMouseDown={onClose}>
       <div className="dialog" role="dialog" aria-label="Custom text" onMouseDown={(e) => e.stopPropagation()}>
         <h3>Custom text</h3>
-        <p className="card-sub">Paste or write anything to practise on. Line breaks and extra spaces are collapsed.</p>
+        <p className="card-sub">Paste or write anything to practice on. Line breaks and extra spaces are collapsed.</p>
         <textarea
           ref={ref}
           value={text}
@@ -71,7 +71,39 @@ function CustomTextDialog({ initial, onSave, onClose }: { initial: string; onSav
   );
 }
 
-/** Left rail: typing-test settings, then camera settings. */
+/** A settings control that looks like a keyboard key. */
+function Key({
+  active = false,
+  wide = false,
+  accent = false,
+  label,
+  onClick,
+  title,
+  disabled = false,
+}: {
+  active?: boolean;
+  wide?: boolean;
+  accent?: boolean;
+  label: React.ReactNode;
+  onClick: () => void;
+  title?: string;
+  disabled?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      className={`side-key${active ? ' on' : ''}${wide ? ' wide' : ''}${accent ? ' accent' : ''}`}
+      onClick={blurAfter(onClick)}
+      title={title}
+      disabled={disabled}
+      aria-pressed={active}
+    >
+      <span className="side-key-cap">{label}</span>
+    </button>
+  );
+}
+
+/** Left rail: typing-test settings, then camera settings — options as keycaps. */
 export function SidePanel({
   config,
   onConfig,
@@ -95,19 +127,6 @@ export function SidePanel({
   const custom = config.mode === 'custom';
   const { devices, status, error } = tracking;
 
-  const chip = (active: boolean, label: React.ReactNode, onClick: () => void, title?: string, disabled = false) => (
-    <button
-      key={typeof label === 'string' || typeof label === 'number' ? String(label) : title}
-      type="button"
-      className={`side-chip ${active ? 'active' : ''}`}
-      onClick={blurAfter(onClick)}
-      title={title}
-      disabled={disabled}
-    >
-      {label}
-    </button>
-  );
-
   const cameraNote = unsupported
     ? "This browser can't use a camera."
     : status === 'error'
@@ -124,8 +143,8 @@ export function SidePanel({
     <aside className="side-panel" aria-label="Settings">
       <a
         href="/"
-        className="side-brand"
-        title="Back to the typing test"
+        className="side-brand side-key wide"
+        title="Back to the front page"
         onClick={(e) => {
           if (e.ctrlKey || e.metaKey || e.shiftKey) return;
           e.preventDefault();
@@ -133,7 +152,9 @@ export function SidePanel({
           onHome();
         }}
       >
-        Sly<span className="brand-mark">Type</span>
+        <span className="side-key-cap brand">
+          Sly<span>Type</span>
+        </span>
       </a>
 
       <div className="side-scroll">
@@ -144,50 +165,74 @@ export function SidePanel({
 
           <div className="side-field">
             <span className="side-field-label">Extras</span>
-            <div className="side-chips">
-              {chip(config.punctuation && !custom, <><span className="cfg-icon">@</span>Punctuation</>, () => set({ punctuation: !config.punctuation }), 'Add capitals and punctuation', custom)}
-              {chip(config.numbers && !custom, <><span className="cfg-icon">#</span>Numbers</>, () => set({ numbers: !config.numbers }), 'Mix in numbers', custom)}
+            <div className="side-keys">
+              <Key
+                active={config.punctuation && !custom}
+                disabled={custom}
+                label={<><span className="side-key-glyph">@</span>punct</>}
+                title="Add capitals and punctuation"
+                onClick={() => set({ punctuation: !config.punctuation })}
+              />
+              <Key
+                active={config.numbers && !custom}
+                disabled={custom}
+                label={<><span className="side-key-glyph">#</span>nums</>}
+                title="Mix in numbers"
+                onClick={() => set({ numbers: !config.numbers })}
+              />
             </div>
           </div>
 
           <div className="side-field">
             <span className="side-field-label">Mode</span>
-            <div className="side-seg" role="group" aria-label="Test mode">
-              {(['time', 'words', 'custom'] as Mode[]).map((m) => chip(config.mode === m, m, () => set({ mode: m })))}
+            <div className="side-keys" role="group" aria-label="Test mode">
+              {(['time', 'words', 'custom'] as Mode[]).map((m) => (
+                <Key key={m} active={config.mode === m} label={m} onClick={() => set({ mode: m })} />
+              ))}
             </div>
           </div>
 
           <div className="side-field">
             <span className="side-field-label">{config.mode === 'time' ? 'Seconds' : config.mode === 'words' ? 'Words' : 'Text'}</span>
             {config.mode === 'time' && (
-              <div className="side-chips">
-                {TIME_OPTIONS.map((t) => chip(config.time === t, t, () => set({ time: t })))}
+              <div className="side-keys">
+                {TIME_OPTIONS.map((t) => (
+                  <Key key={t} active={config.time === t} label={t} onClick={() => set({ time: t })} />
+                ))}
               </div>
             )}
             {config.mode === 'words' && (
-              <div className="side-chips">
-                {WORD_OPTIONS.map((n) => chip(config.words === n, n, () => set({ words: n })))}
+              <div className="side-keys">
+                {WORD_OPTIONS.map((n) => (
+                  <Key key={n} active={config.words === n} label={n} onClick={() => set({ words: n })} />
+                ))}
               </div>
             )}
             {custom && (
-              <button type="button" className="side-action secondary" onClick={blurAfter(() => setEditing(true))}>
-                Edit custom text
-              </button>
+              <div className="side-keys">
+                <Key wide label="Edit text" onClick={() => setEditing(true)} />
+              </div>
             )}
           </div>
 
           <div className="side-field">
             <span className="side-field-label">Caret</span>
-            <div className="side-chips" aria-label="Caret style">
+            <div className="side-keys" aria-label="Caret style">
               {(
                 [
                   ['line', '|', 'Line caret'],
                   ['block', '▮', 'Block caret'],
                   ['underline', '_', 'Underline caret'],
                 ] as [CaretStyle, string, string][]
-              ).map(([style, glyph, title]) =>
-                chip(config.caret === style, <span className="caret-glyph">{glyph}</span>, () => set({ caret: style }), title),
-              )}
+              ).map(([style, glyph, title]) => (
+                <Key
+                  key={style}
+                  active={config.caret === style}
+                  label={<span className="caret-glyph">{glyph}</span>}
+                  title={title}
+                  onClick={() => set({ caret: style })}
+                />
+              ))}
             </div>
           </div>
         </section>
@@ -198,34 +243,18 @@ export function SidePanel({
           </h2>
           <p className="side-note">{cameraNote}</p>
 
-          <div className="side-actions">
+          <div className="side-keys col">
             {unsupported ? null : status === 'error' ? (
               <>
-                <button type="button" className="side-action" onClick={blurAfter(onEnableCamera)}>
-                  Try again
-                </button>
-                <button type="button" className="side-action secondary" onClick={blurAfter(onDisableCamera)}>
-                  Turn camera off
-                </button>
+                <Key wide accent label="Try again" onClick={onEnableCamera} />
+                <Key wide label="Camera off" onClick={onDisableCamera} />
               </>
             ) : cameraOn ? (
-              <button type="button" className="side-action secondary" onClick={blurAfter(onDisableCamera)}>
-                {cameraStarting ? 'Cancel' : 'Turn camera off'}
-              </button>
+              <Key wide label={cameraStarting ? 'Cancel' : 'Camera off'} onClick={onDisableCamera} />
             ) : (
-              <button type="button" className="side-action" onClick={blurAfter(onEnableCamera)}>
-                Turn camera on
-              </button>
+              <Key wide accent label="Camera on" onClick={onEnableCamera} />
             )}
-            <button
-              type="button"
-              className="side-action secondary"
-              disabled={!cameraReady}
-              title="Find the keyboard in the camera picture"
-              onClick={blurAfter(onCalibrate)}
-            >
-              Calibrate
-            </button>
+            <Key wide label="Calibrate" disabled={!cameraReady} title="Find the keyboard in the camera picture" onClick={onCalibrate} />
           </div>
 
           {need && cameraReady && (
@@ -246,6 +275,7 @@ export function SidePanel({
           <div className="side-field">
             <span className="side-field-label">Input</span>
             <select
+              className="side-select"
               aria-label="Camera"
               disabled={!cameraOn}
               value={options.deviceId ?? ''}
@@ -265,20 +295,16 @@ export function SidePanel({
 
           <div className="side-field">
             <span className="side-field-label">View</span>
-            <div className="side-checks">
+            <div className="side-keys">
               {CAMERA_TOGGLES.filter((t) => t.key !== 'showKeyMap' || calibrated).map((t) => (
-                <label key={t.key} title={t.title}>
-                  <input
-                    type="checkbox"
-                    disabled={!cameraOn}
-                    checked={options[t.key]}
-                    onChange={(e) => {
-                      e.currentTarget.blur();
-                      onOptions({ ...options, [t.key]: e.target.checked });
-                    }}
-                  />
-                  {t.label}
-                </label>
+                <Key
+                  key={t.key}
+                  active={options[t.key]}
+                  disabled={!cameraOn}
+                  label={t.label}
+                  title={t.title}
+                  onClick={() => onOptions({ ...options, [t.key]: !options[t.key] })}
+                />
               ))}
             </div>
           </div>
